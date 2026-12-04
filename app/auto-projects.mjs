@@ -50,24 +50,30 @@ export class AutoProjects{
   const put=this.store.db.prepare('INSERT INTO auto_projects VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(source_id) DO UPDATE SET revision=excluded.revision,project=excluded.project,confidence=excluded.confidence,basis=excluded.basis,known=excluded.known,model=excluded.model,request_id=excluded.request_id,assigned_at=excluded.assigned_at');
   const basis=x=>x.card?.summary?'card':'title';
   this.store.transaction(()=>{
+   const current=this.store.db.prepare('SELECT revision FROM sources WHERE id=?');
+   const same=x=>current.get(x.d.id)?.revision===x.d.revision;
    for(const a of Array.isArray(value?.assignments)?value.assignments:[]){const id=String(a?.id||''),x=byId.get(id);if(!x||seen.has(id))continue;seen.add(id);
+    if(!same(x))continue;
     let name=cleanProject(a.project);const v=index.get(name.toLowerCase());if(v)name=v.name;const conf=['high','medium','low'].includes(a.confidence)?a.confidence:'low';
     put.run(x.d.id,x.d.revision,name,conf,basis(x),v?.own?1:0,model,response.request_id||null,stamp);if(name&&conf!=='low')placed++;}
    // A record Luna skipped is marked as looked at, so the same batch is not sent again.
-   for(const [id,x] of byId)if(!seen.has(id))put.run(x.d.id,x.d.revision,'','low',basis(x),0,model,response.request_id||null,stamp);
+   for(const [id,x] of byId)if(!seen.has(id)&&same(x))put.run(x.d.id,x.d.revision,'','low',basis(x),0,model,response.request_id||null,stamp);
   });
   this.views.invalidateAuto?.();return placed;}
  async run({maxBatches=5,trigger='scheduled'}={}){
   if(this.running)return {busy:true};const blocked=this.gate();if(blocked)return {blocked:true,reason:blocked};
   if(trigger==='scheduled'&&this.busy())return {skipped:'cards are being processed'};
-  this.running=(async()=>{const started=new Date(this.now()).toISOString();let batches=0,placed=0,looked=0,error=null;
+  // The job is kept until it settles. With nothing to place it finishes before its first await, so clearing
+  // this.running inside it would happen before the assignment below and leave «размечает…» on forever (fixed 2026-12-04).
+  const job=(async()=>{const started=new Date(this.now()).toISOString();let batches=0,placed=0,looked=0,error=null;
    try{while(batches<maxBatches){const candidates=this.candidates();if(!candidates.length)break;const vocabulary=this.vocabulary(),{packet,batch}=this.packet(candidates,vocabulary);
      let response;try{response=await this.provider.requestJSON(packet,{maxTokens:4096,model:this.provider.config().model,task:{system:SYSTEM,schema:SCHEMA,name:'secondbrain_projects'}});}catch(e){error=e.message;break;}
      placed+=this.save(batch,response.value,vocabulary,response);looked+=batch.length;batches++;if(this.gate())break;}
-   }finally{this.lastRun={trigger,started_at:started,finished_at:new Date(this.now()).toISOString(),batches,looked,placed,error};this.running=null;
+   }finally{this.lastRun={trigger,started_at:started,finished_at:new Date(this.now()).toISOString(),batches,looked,placed,error};
     try{this.store.db.prepare("INSERT INTO brain_meta VALUES('auto-projects-last-run',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(this.lastRun));}catch{}}
    return this.lastRun;})();
-  return this.running;}
+  this.running=job;const clear=()=>{if(this.running===job)this.running=null;};job.then(clear,clear);
+  return job;}
  // «Разметить сейчас»: the whole backlog in the background; the page polls status().
  start(){if(!this.running&&!this.gate())this.run({maxBatches:200,trigger:'manual'}).catch(()=>{});return this.status();}
  status(){
