@@ -7,6 +7,7 @@ import {words,indexTerms,searchTerm,normalizePhrase} from './lib/lexical.mjs';
 import {rankingOptions,rankedScore,dateMillis} from './lib/ranking.mjs';
 import {parseQuery} from './lib/query.mjs';
 import {projectGroup,projectId} from './project-groups.mjs';
+import {initializeDeletion,importPolicy} from './record-deletion.mjs';
 
 export const DEFAULT_DB=fileURLToPath(new URL('../store/brain.sqlite',import.meta.url));
 const stable=x=>Array.isArray(x)?x.map(stable):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,stable(x[k])])):x;
@@ -59,24 +60,35 @@ export class BrainStore{
    CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY,kind TEXT NOT NULL,started_at TEXT NOT NULL,finished_at TEXT,status TEXT NOT NULL,payload TEXT NOT NULL);
    CREATE VIRTUAL TABLE IF NOT EXISTS source_fts USING fts5(source_id UNINDEXED,title,body,tokenize='unicode61');`);
   if(this.db.prepare("SELECT value FROM brain_meta WHERE key='schema'").get().value!=='secondbrain-canonical-v1')throw Error('Unknown canonical database schema');
+  initializeDeletion(this.db);
  }
  transaction(fn){this.db.exec('BEGIN IMMEDIATE');try{const r=fn();this.db.exec('COMMIT');return r;}catch(e){this.db.exec('ROLLBACK');throw e;}}
  ingest(record,{raw,transport='import',persistRaw=true}={}){
   if(!record||!/^[a-z][a-z0-9_-]{0,40}$/.test(record.provider)||typeof record.external_id!=='string'||!record.external_id)throw Error('Unknown source identity');
   if(typeof record.title!=='string'||!Array.isArray(record.messages)||typeof record.body!=='string')throw Error('Source requires title, body and messages');
+  if(!this.db.isTransaction)return this.transaction(()=>this.ingest(record,{raw,transport,persistRaw}));
+  const id=sourceKey(record.provider,record.external_id,record.account);
+  const policy=importPolicy(this.db,id);
+  if(policy?.forgotten)return {id,changed:false,new_source:false,skipped:'forgotten-record'};
+  if(policy?.redact){
+   const clean=policy.redact;
+   record={...record,title:clean(record.title),body:clean(record.body),messages:record.messages.map(m=>({...m,text:clean(m.text)})),
+    source_path:clean(record.source_path),aliases:clean(record.aliases),metadata:clean(record.metadata),coverage:clean(record.coverage),raw_hash:undefined};
+   raw=undefined;
+  }
   const messages=record.messages.map(m=>{
    if(typeof m.id!=='string'||!m.id||!['user','assistant','system','tool','note','email'].includes(m.role)||typeof m.text!=='string')throw Error('Invalid message identity/role/text');
    return {id:m.id,role:m.role,text:m.text,...(m.time?{time:m.time}:{})};
   });
   if(new Set(messages.map(m=>m.id)).size!==messages.length)throw Error('Duplicate message identities');
-  const id=sourceKey(record.provider,record.external_id,record.account),account=record.account||'personal',kind=record.kind||(record.provider==='obsidian'?'note':'chat');
+  const account=record.account||'personal',kind=record.kind||(record.provider==='obsidian'?'note':'chat');
   const revision=hash({title:record.title,body:record.body,messages});
   const rawBytes=raw===undefined?null:Buffer.isBuffer(raw)?raw:Buffer.from(typeof raw==='string'?raw:json(raw));
   const rawHash=rawBytes?hash(rawBytes):record.raw_hash||revision,now=stamp();
   let sourceDate=record.source_date,dateBasis=record.date_basis||'source-declared';
   if(!sourceDate){sourceDate=messages.map(m=>m.time).filter(d=>dateMillis(d)!==null).sort((a,b)=>dateMillis(b)-dateMillis(a))[0]||null;dateBasis='message';}
   if(sourceDate&&dateMillis(sourceDate)===null)sourceDate=null;
-  const result=this.transaction(()=>{
+  {
    const previous=this.db.prepare('SELECT revision,source_date FROM sources WHERE id=?').get(id),changed=previous?.revision!==revision;
    if(previous&&sourceDate&&previous.source_date&&dateMillis(sourceDate)<dateMillis(previous.source_date)){
     this.db.prepare('INSERT OR IGNORE INTO versions VALUES(?,?,?,?,?,?)').run(id,revision,record.title,record.body,json(messages),now);
@@ -103,8 +115,7 @@ export class BrainStore{
     for(const m of record.body.matchAll(/\[\[([^\]|#]+)(?:[^\]]*)\]\]/g))link.run(id,m[1].trim(),'wikilink');
    }
    return {id,revision,changed,new_source:!previous,messages:messages.length};
-  });
-  return result;
+  }
  }
  attachCards(id,revision,items,originalHash){
   if(this.db.prepare('SELECT revision FROM sources WHERE id=?').get(id)?.revision!==revision)throw Error('Cannot attach stale cards');

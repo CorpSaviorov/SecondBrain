@@ -227,8 +227,9 @@ export class CardWorker{
     this.store.transaction(()=>{this.mark(d,'processing',unitKey);this.store.db.prepare('INSERT INTO processing_attempts VALUES(?,?,?,?,?,?,NULL,NULL,?,NULL)').run(attempt,runId,d.id,d.revision,unitKey,'processing',stamp());this.store.db.prepare('UPDATE processing_runs SET units=units+1 WHERE id=?').run(runId);});units++;
     let response;try{
      response=await this.provider.requestJSON(packet.units?{...packet,units:packet.units.map(u=>({id:u.id,role:u.role}))}:packet,{maxTokens:4096,model,onReserved:id=>this.store.db.prepare('UPDATE processing_attempts SET request_id=? WHERE id=?').run(id,attempt)});
+     const current=this.store.db.prepare('SELECT revision FROM sources WHERE id=?').get(d.id);if(!this.store.db.prepare('SELECT 1 FROM processing_attempts WHERE id=?').get(attempt))continue;
+     if(current?.revision!==d.revision){this.finishAttempt(attempt,'superseded');this.mark(d,'superseded','Источник изменился во время запроса');continue;}
      this.store.db.prepare('INSERT INTO processing_drafts VALUES(?,?,?)').run(attempt,json(response.value),stamp());
-     const current=this.store.db.prepare('SELECT revision FROM sources WHERE id=?').get(d.id);if(current?.revision!==d.revision){this.finishAttempt(attempt,'superseded');this.mark(d,'superseded','Источник изменился во время запроса');continue;}
      if(!this.enabled(d)){this.finishAttempt(attempt,'cancelled');this.mark(d,'needs-review','Источник отключён во время запроса. Автоматического повторного списания нет');continue;}
      if(response.reviewer!==this.provider.config().provider+':'+model)throw Error('Ответ пришёл не от выбранной модели');
      const confirmedEmpty=previousFailures&&!snapshot.full&&!unitKey.startsWith('synthesis:')&&!response.value.items?.length&&this.lastAnswerEmpty(d.id,d.revision,unitKey,attempt);

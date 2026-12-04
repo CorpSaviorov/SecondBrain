@@ -137,6 +137,21 @@ async function openRecord(id){if(flushNote)flushNote();flushNote=null;selected=i
  async function saveNote(){clearTimeout(saveTimer);const snapshot={id,note:noteInput.value,pinned:pinInput.checked,base_revision:d.revision};dirty=false;notePending=true;if(selected===id)$('#note-state').textContent='Сохраняем…';saveQueue=saveQueue.catch(()=>{}).then(async()=>{const r=await api('/api/record-note',{...snapshot,expected_version:a.version});a.version=r.version;a.note=r.note;a.pinned=r.pinned;if(selected===id)$('#note-state').textContent='Сохранено';});try{await saveQueue;notePending=dirty;}catch(e){dirty=true;notePending=true;if(selected===id)$('#note-state').textContent=e.message;}}
  flushNote=()=>{if(dirty)return saveNote();};$('#save-note').onclick=saveNote;noteInput.oninput=()=>{dirty=true;notePending=true;$('#note-state').textContent='Есть изменения…';clearTimeout(saveTimer);saveTimer=setTimeout(saveNote,1200);};noteInput.onblur=()=>{if(dirty)saveNote();};pinInput.onchange=saveNote;
  $('#copy-id').onclick=()=>navigator.clipboard.writeText(id).then(()=>toast('ID скопирован'));
+ const deleteButton=document.createElement('button');deleteButton.className='btn ghost';deleteButton.textContent='Удалить из SecondBrain';
+ box.querySelector('.card-actions').append(deleteButton);
+ deleteButton.onclick=async()=>{
+  if(!window.confirm('Удалить эту запись, её карточки и версии из SecondBrain? Оригинал в источнике сохранится.'))return;
+  deleteButton.disabled=true;
+  try{
+   clearTimeout(saveTimer);
+   if(selected===id)flushNote=null;
+   await saveQueue.catch(()=>{});
+   const result=await api('/api/record-delete',{id,revision:d.revision});
+   if(selected===id)closeRecord();
+   await show(view);
+   toast(result.failed_files?'Запись удалена. Часть локальных вложений осталась на диске.':'Запись удалена из SecondBrain.');
+  }catch(e){if(selected===id){deleteButton.disabled=false;flushNote=()=>{if(dirty)return saveNote();};}toast(e.message);}
+ };
  $('#export-card').onclick=()=>{const payload={source_id:id,revision:d.revision,title:d.title,project:d.project,source_date:d.source_date,card:d.card,annotation:d.annotation},blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='card-'+id.replace(/[^\w-]/g,'_')+'.json';link.click();URL.revokeObjectURL(url);};
  $('#show-record-graph').onclick=async()=>{provider='';period=0;project='';renderGlobal();await show('graph');graph.reveal(id);$$('[data-period]').forEach(x=>x.classList.toggle('active',x.dataset.period==='0')); };
 }

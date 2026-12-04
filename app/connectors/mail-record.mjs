@@ -13,6 +13,7 @@ export function storeMail(store,c,raw,parsed,{folder,uid,uidValidity,emailId}={}
  if(early?.category==='code'&&!rules.store_codes)return {id:null,changed:false,skipped:'one-time-code'};
  const body=headers+'\n\n'+text+(attachments.length?'\n\nВложения:\n'+attachments.map(a=>a.name).join('\n'):'');
  const receipt=store.ingest({provider:'email',external_id,account:c.config.account,kind:'email',title:parsed.subject||'Без темы',body,messages:[{id:external_id,role:'email',text:body,...(date?{time:date}:{})}],source_date:date,date_basis:date?'email-date':'unknown',coverage:{saved_text:true,attachments_saved:attachments.length,attachments_read:false,html_executed:false},metadata:{service:c.config.service,from,to,cc,message_id:parsed.messageId||null,in_reply_to:parsed.inReplyTo||null,references:parsed.references||[],attachments,body_format:parsed.text?'mime-text-plain':'mime-html-to-text'}},{raw,transport:'direct-imap-readonly'});
+ if(receipt.skipped)return {...receipt,id:null};
  store.db.prepare('UPDATE raw_captures SET mime=? WHERE hash=?').run('message/rfc822',digest);
  store.db.exec('CREATE TABLE IF NOT EXISTS mail_locations(source_id TEXT NOT NULL,connector_id TEXT NOT NULL,folder TEXT NOT NULL,uid_validity TEXT NOT NULL,uid INTEGER NOT NULL,seen_at TEXT NOT NULL,PRIMARY KEY(connector_id,folder,uid_validity,uid));');
  store.db.prepare('INSERT OR REPLACE INTO mail_locations VALUES(?,?,?,?,?,?)').run(receipt.id,c.id,folder,String(uidValidity),uid,new Date().toISOString());

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {BrainStore} from './store.mjs';
+import {changeRecords} from './record-deletion.mjs';
 import {importPayload,resolvePendingCaptures} from './formats.mjs';
 import {ConnectorRegistry} from './connectors/registry.mjs';
 import {ModelProvider} from './model-provider.mjs';
@@ -91,6 +92,13 @@ const server=http.createServer(async(req,res)=>{
   if(req.method==='GET'&&u.pathname==='/api/projects')return send(res,200,memo('projects',()=>({projects:recordViews.projects()})));
   if(req.method==='GET'&&u.pathname==='/api/network')return send(res,200,memo('network:'+JSON.stringify(q),()=>recordViews.network(q)));
   if(req.method==='POST'&&u.pathname==='/api/record-note'){const p=await readBody(req);return send(res,200,recordViews.saveAnnotation(p.id,p));}
+  if(req.method==='POST'&&u.pathname==='/api/record-delete'){
+   if(origin&&origin!==`http://${host}`)return send(res,403,{error:'Удаление доступно на локальной странице SecondBrain.'});
+   if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))return send(res,415,{error:'Ожидается application/json.'});
+   const {id,revision}=await readBody(req),result=changeRecords(store,{forget:[{id,revision}]});
+   memoCache.clear();recordViews.neighbourCache=null;
+   return send(res,200,result);
+  }
   if(req.method==='GET'&&u.pathname==='/api/processing')return send(res,200,cardWorker.status());
   if(req.method==='POST'&&u.pathname==='/api/processing/config')return send(res,200,cardWorker.configure(await readBody(req)));
   if(req.method==='POST'&&u.pathname==='/api/processing/run'){const p=await readBody(req);return send(res,200,await cardWorker.run('manual',{maxUnits:p.limit??2,sourceId:p.source_id??null}));}

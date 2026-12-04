@@ -23,7 +23,8 @@ export class AttachmentIndex{
   child.on('close',code=>{clearTimeout(timer);const rows=out.split('\n').filter(Boolean).map(l=>{try{return JSON.parse(l);}catch{return null;}}).filter(Boolean);if(!rows.length&&code)reject(Error('Извлечение текста не удалось: '+err.slice(0,300)));else resolve(rows);});
   child.stdin.end(JSON.stringify(items.map(({id,path,name})=>({id,path,name}))));});}
  save(asset,row){const text=String(row?.text||''),now=new Date().toISOString(),db=this.store.db;
-  this.store.transaction(()=>{db.prepare('INSERT OR REPLACE INTO asset_text VALUES(?,?,?,?,?,?,?)').run(asset.id,asset.source_id,row?.kind||null,text.length,text,row?.error||null,now);
+  this.store.transaction(()=>{if(!db.prepare('SELECT 1 FROM assets WHERE id=? AND source_id=?').get(asset.id,asset.source_id))return;
+   db.prepare('INSERT OR REPLACE INTO asset_text VALUES(?,?,?,?,?,?,?)').run(asset.id,asset.source_id,row?.kind||null,text.length,text,row?.error||null,now);
    db.prepare('DELETE FROM asset_terms WHERE asset_id=?').run(asset.id);if(!text)return;
    const tf=new Map();for(const w of words(asset.name||''))for(const t of indexTerms(w))tf.set(t,(tf.get(t)||0)+3);for(const w of words(text))for(const t of indexTerms(w))tf.set(t,(tf.get(t)||0)+1);
    const put=db.prepare('INSERT INTO asset_terms VALUES(?,?,?,?)');for(const [t,n]of tf)put.run(t,asset.source_id,asset.id,Math.min(n,40));});}
