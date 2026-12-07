@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { AttachmentIndex } from './attachment-index.mjs';
-import { backfillChatPdfReferences, pendingChatGptPdfs, registerChatPdfs, resolveChatPdfs } from './chat-pdf-assets.mjs';
+import { backfillChatAttachmentReferences, pendingCloudAttachments, registerChatAttachments, resolveChatAttachments } from './chat-attachments.mjs';
 import { importPayload } from './formats.mjs';
 import { BrainStore } from './store.mjs';
 
@@ -25,18 +25,18 @@ test('imported PDFs only store text, remain searchable when the chat body matche
       ] },
     }] };
     const source = importPayload(store, raw, { provider: 'chatgpt' }).results[0].id;
-    assert.equal(registerChatPdfs(store, source, raw), 0);
-    assert.equal(backfillChatPdfReferences(store, source).registered, 0);
-    assert.equal(pendingChatGptPdfs(store, 'personal').length, 1);
+    assert.equal(registerChatAttachments(store, source, raw), 0);
+    assert.equal(backfillChatAttachmentReferences(store, source).registered, 0);
+    assert.equal(pendingCloudAttachments(store, 'chatgpt', 'personal').length, 1);
     const index = new AttachmentIndex(store, { runner: async batch => batch.map(asset => ({ id: asset.id, kind: 'pdf', text })) });
     const options = { roots: [directory], index, cloudInbox: path.join(directory, 'spool') };
-    assert.equal((await resolveChatPdfs(store, options)).matched, 1);
+    assert.equal((await resolveChatAttachments(store, options)).matched, 1);
     const asset = store.db.prepare('SELECT * FROM assets WHERE source_id=?').get(source);
     assert.equal(asset.state, 'text-only');
     assert.equal(asset.path, null);
     assert.equal(index.read(asset.id).body, text);
-    assert.equal(pendingChatGptPdfs(store, 'personal').length, 0);
-    assert.equal((await resolveChatPdfs(store, options)).matched, 0);
+    assert.equal(pendingCloudAttachments(store, 'chatgpt', 'personal').length, 0);
+    assert.equal((await resolveChatAttachments(store, options)).matched, 0);
     assert.deepEqual(await fs.readFile(original), bytes);
     for (const query of ['Иван цены', '"хотите сразу цену услышать"']) {
       const hit = store.search(query).results[0];

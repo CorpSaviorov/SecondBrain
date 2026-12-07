@@ -8,6 +8,7 @@ secrets/
 
 # Зависимости и служебные файлы
 node_modules/
+media-runtime/
 __pycache__/
 *.log
 *.log.previous

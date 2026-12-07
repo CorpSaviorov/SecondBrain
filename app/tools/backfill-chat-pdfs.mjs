@@ -1,10 +1,10 @@
 import { BrainStore } from '../store.mjs';
-import { backfillChatPdfReferences, resolveChatPdfs } from '../chat-pdf-assets.mjs';
+import { backfillChatAttachmentReferences, resolveChatAttachments } from '../chat-attachments.mjs';
 
 const store = new BrainStore();
 try {
-  const registered = backfillChatPdfReferences(store);
-  const indexed = await resolveChatPdfs(store);
+  const registered = backfillChatAttachmentReferences(store);
+  const indexed = await resolveChatAttachments(store);
   console.log(JSON.stringify({ ...registered, ...indexed }));
 } finally {
   store.close();

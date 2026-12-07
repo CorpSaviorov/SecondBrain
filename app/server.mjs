@@ -14,7 +14,7 @@ import {CardWorker} from './card-worker.mjs';
 import {cloudAction} from './connectors/cloud-account.mjs';
 import {MailAccounts} from './connectors/mail-accounts.mjs';
 import {AttachmentIndex} from './attachment-index.mjs';
-import {pendingChatGptPdfs,resolveChatPdfs} from './chat-pdf-assets.mjs';
+import {pendingCloudAttachments,registerInboxAttachments,resolveChatAttachments} from './chat-attachments.mjs';
 import {loadRules,saveRules,reclassify,CATEGORY_NAMES} from './lib/mail-filter.mjs';
 import {openMailSetup} from './connectors/mail-browser.mjs';
 import {telegramBot,startTelegramLoop} from './connectors/telegram-bot.mjs';
@@ -30,13 +30,17 @@ import {Health} from './health.mjs';
 const root=path.dirname(fileURLToPath(import.meta.url)),port=Number(process.env.BRAIN_PORT||8877),store=new BrainStore();
 resolvePendingCaptures(store);
 const registry=new ConnectorRegistry(store),modelProvider=new ModelProvider(store),recordViews=new RecordViews(store),attachments=new AttachmentIndex(store),cardWorker=new CardWorker(store,modelProvider),mailAccounts=new MailAccounts(store,registry);let syncing=false;
-let pdfSync=null;
-function syncChatPdfs(){
- if(!pdfSync)pdfSync=resolveChatPdfs(store,{index:attachments}).finally(()=>{pdfSync=null;});
- return pdfSync;
+let attachmentSync=null;
+function syncAttachments(){
+ if(!attachmentSync)attachmentSync=(async()=>{
+  const folder=process.env.BRAIN_ATTACHMENT_INBOX||path.join(path.dirname(path.dirname(store.filename)),'Inbox','Files');
+  await registerInboxAttachments(store,folder);
+  return resolveChatAttachments(store,{index:attachments});
+ })().finally(()=>{attachmentSync=null;});
+ return attachmentSync;
 }
 async function indexAttachments(){
- try{const r=await syncChatPdfs();if(r.matched)console.log('Chat PDF texts added: '+r.matched);}catch(e){console.error('chat PDF extraction',e.code||e.name);}
+ try{const r=await syncAttachments();if(r.matched)console.log('Attachment texts added: '+r.matched);}catch(e){console.error('attachment extraction',e.code||e.name);}
  try{const r=await attachments.run();if(r.checked)console.log('Attachment text: checked '+r.checked+', with text '+r.with_text);}catch(e){console.error('attachments',e.message);}
 }
 try{const c=reclassify(store.db);console.log('Mail filter: '+JSON.stringify(c));}catch(e){console.error('mail filter',e.message);}
@@ -152,11 +156,15 @@ const server=http.createServer(async(req,res)=>{
    }
    return send(res,200,{sources});
   }
-  if(u.pathname==='/api/chatgpt-pdfs'&&['GET','POST'].includes(req.method)){
+  if(['/api/cloud-attachments','/api/chatgpt-pdfs'].includes(u.pathname)&&['GET','POST'].includes(req.method)){
    const c=registry.get(q.connector_id);
-   if(origin||!c?.enabled||c.provider!=='chatgpt'||c.driver!=='cloud-account')return send(res,403,{error:'ChatGPT PDF collection is unavailable'});
-   if(req.method==='GET')return send(res,200,{pending:pendingChatGptPdfs(store,c.config.account||'personal')});
-   return send(res,200,await syncChatPdfs());
+   if(origin||!c?.enabled||!['chatgpt','claude'].includes(c.provider)||c.driver!=='cloud-account')return send(res,403,{error:'Cloud attachment collection is unavailable'});
+   if(req.method==='GET')return send(res,200,{pending:pendingCloudAttachments(store,c.provider,c.config.account||'personal')});
+   if(q.background==='1'){
+    syncAttachments().catch(e=>console.error('attachment extraction',e.code||e.name));
+    return send(res,202,{scheduled:true});
+   }
+   return send(res,200,await syncAttachments());
   }
   if(req.method==='POST'&&u.pathname==='/api/collector-report'){const p=await readBody(req);if(!registry.accepts(p.provider)||!['ready','error','not-connected'].includes(p.status)||p.payload?.host?.includes('Obsidian'))throw Error('This account connector is disabled or requires an independent adapter');store.state(p.provider,p.status,p.payload||{});return send(res,200,{saved:true});}
   if(req.method==='GET'&&u.pathname==='/api/sources')return send(res,200,{results:store.list(q)});
@@ -197,11 +205,11 @@ const server=http.createServer(async(req,res)=>{
      value={...hits,results:hits.results.map(({rank_factors,captured_at,revision,match_offset,...r})=>{const g=searchAtoms(r.id,a.query);return {...r,title:displayTitle(r.id,r.title),...(g?{summary:g.summary,atoms:g.atoms}:{}),snippet:r.snippet.slice(0,g?.atoms.length?180:300)};})};
     }else if(p.params.name==='brain_overview'){value=brainOverview(a);
     }else if(p.params.name==='brain_get_record'&&a.attachment_id){
-     value=attachments.read(String(a.attachment_id),{offset:a.offset,limit:3000});if(!value)throw Error('Attachment text not found');
+     value=attachments.read(String(a.attachment_id),{offset:a.offset,limit:3000});if(!value||value.source_id!==String(a.id))throw Error('Attachment text not found');
     }else if(p.params.name==='brain_get_record'){
      value=store.detail(a.id,{offset:a.offset,limit:3000});
      if(value){value.title=displayTitle(value.id,value.title);const dlg=dialogueText(value.id);if(dlg){const off=Math.max(0,Number(a.offset)||0);value.view='dialogue';value.full_chars=value.total_chars;value.total_chars=dlg.length;value.offset=off;value.body=dlg.slice(off,off+3000);}
-      delete value.metadata;delete value.assets;{const list=attachments.list(value.id).filter(x=>x.chars>0).slice(0,12);if(list.length)value.attachments=list.map(x=>({id:x.id,name:x.name,chars:x.chars}));}
+      delete value.metadata;delete value.assets;{const list=attachments.list(value.id).filter(x=>x.chars>0||x.state==='text-with-original').slice(0,12);if(list.length)value.attachments=list.map(x=>({id:x.id,name:x.name,chars:x.chars,...(x.error?{partial:true}:{})}));}
       if(value.card)value.card={schema:value.card.schema,coverage:value.card.coverage,title:value.card.title,summary:value.card.summary?.slice(0,400),items:(value.card.items||[]).slice(0,5).map(i=>({kind:i.kind,text:i.text,evidence:(i.evidence||[]).slice(0,1).map(e=>({role:e.role,quote:String(e.quote||'').slice(0,240),...(e.time?{time:e.time}:{})}))})),uncertainties:value.card.uncertainties?.slice(0,2)};
       const overhead=JSON.stringify({...value,body:''}).length,size=Math.max(0,Math.min(value.body.length,5800-overhead));value.body=value.body.slice(0,size);value.next_offset=value.offset+size<value.total_chars?value.offset+size:null;
       if(JSON.stringify(value).length>6000){value.card=null;value.body=value.body.slice(0,2500);value.next_offset=value.offset+value.body.length<value.total_chars?value.offset+value.body.length:null;}
