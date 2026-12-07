@@ -1,5 +1,6 @@
 import {hash,json,sourceKey} from './store.mjs';
 import {importPolicy} from './record-deletion.mjs';
+import {registerChatPdfs} from './chat-pdf-assets.mjs';
 const time=v=>typeof v==='number'?new Date(v<1e12?v*1000:v).toISOString():typeof v==='string'?v:null;
 export const transcript=messages=>messages.map(m=>`## ${m.role} · ${m.id}\n${m.time?'Дата: '+m.time+'\n':''}\n${m.text}`).join('\n\n');
 const unique=messages=>{const byId=new Map();for(const m of messages){if(!m.id)throw Error('Message lacks stable identity');if(byId.has(m.id)&&json(byId.get(m.id))!==json(m))throw Error('Message changed between overlapping pages');byId.set(m.id,m);}return [...byId.values()];};
@@ -41,6 +42,7 @@ export function importPayload(store,value,{provider,account='personal',transport
   if(policy?.forgotten||policy?.redact&&transport.startsWith('direct')&&record.coverage?.partial){results.push({id:recordId,changed:false,skipped:policy.forgotten?'forgotten-record':'redacted-partial'});continue;}
   if(transport.startsWith('direct')&&record.coverage?.partial){const id=sourceKey(record.provider,record.external_id,record.account);store.db.prepare("DELETE FROM pending_captures WHERE source_id=? AND raw_hash<>? AND NOT EXISTS(SELECT 1 FROM pending_capture_resolutions r WHERE r.source_id=pending_captures.source_id AND r.raw_hash=pending_captures.raw_hash)").run(id,hash(raw));store.db.prepare('INSERT OR IGNORE INTO pending_captures VALUES(?,?,?,?,?)').run(id,hash(raw),json(raw),'incomplete-chat-pages',new Date().toISOString());results.push({id,changed:false,pending:true,reason:'incomplete-chat-pages'});}
   else {const receipt=store.ingest(record,{raw,transport});results.push(receipt);
+   if(!receipt.skipped && !record.coverage?.partial && ['chatgpt','claude'].includes(record.provider))registerChatPdfs(store,receipt.id,raw);
    if(['chatgpt','claude'].includes(record.provider)&&!record.coverage.partial){const completeDate=Date.parse(record.source_date||'');if(Number.isFinite(completeDate))for(const pending of store.db.prepare('SELECT raw_hash,payload FROM pending_captures WHERE source_id=?').all(receipt.id)){const p=JSON.parse(pending.payload),date=p.updated_at||p.update_time,value=Date.parse(time(date)??'');if(Number.isFinite(value)&&value<=completeDate){store.db.prepare('INSERT OR IGNORE INTO pending_capture_resolutions VALUES(?,?,?,?)').run(receipt.id,pending.raw_hash,receipt.revision,new Date().toISOString());store.db.prepare('DELETE FROM pending_captures WHERE source_id=? AND raw_hash=?').run(receipt.id,pending.raw_hash);}}}
   }
  }

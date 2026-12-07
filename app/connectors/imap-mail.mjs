@@ -1,4 +1,4 @@
-import {MailAccounts,dependencies,safeMailError} from './mail-accounts.mjs';
+import {MailAccounts,dependencies,safeMailError,mailErrorTag} from './mail-accounts.mjs';
 import {storeMail} from './mail-record.mjs';
 import {loadRules} from '../lib/mail-filter.mjs';
 import {json} from '../store.mjs';
@@ -32,9 +32,10 @@ export async function syncMail(store,c,client,parse,{signal,isEnabled=()=>true,s
    if(mode==='new')checkpoint.newHigh=done?hi:last??checkpoint.newHigh;else checkpoint.backfill=done?lo-1:last===null?checkpoint.backfill:last-1;
   }
   if(checkpoint.backfill<floor)checkpoint.backfill=0;checkpoint.topSeen=top;checkpoint.turn=mode==='new'?'backfill':'new';store.db.prepare('INSERT OR REPLACE INTO mail_checkpoints VALUES(?,?,?)').run(c.id,folder.path,json(checkpoint));report.folders_checked++;
- }catch(e){if(e.disabled)throw e;console.error('mail folder',c.id,folder.path,safeMailError(e));report.errors.push({message:'Не удалось дочитать одну папку. Её курсор сохранён; остальные источники продолжают работу.'});}finally{lock?.release();}
+ }catch(e){if(e.disabled)throw e;console.error('mail folder',c.id,folder.path,safeMailError(e),'['+mailErrorTag(e)+']');report.errors.push({message:'Не удалось дочитать одну папку. Её курсор сохранён; остальные источники продолжают работу.'});}finally{lock?.release();}
  round.offset=(folders.indexOf(folder)+1)%Math.max(1,folders.length);store.state(stateId,'checkpoint',round);
+ if(client.usable===false)break; // connection gone: the next folders would only repeat the same error
  }
  const all=store.db.prepare('SELECT folder,payload FROM mail_checkpoints WHERE connector_id=?').all(c.id),byFolder=new Map(all.map(p=>[p.folder,JSON.parse(p.payload)]));report.remaining_folders=folders.filter(f=>!byFolder.has(f.path)||byFolder.get(f.path).backfill>0||byFolder.get(f.path).newHigh<byFolder.get(f.path).topSeen).length;report.catalog_scan_complete=report.remaining_folders===0&&report.errors.length===0;report.deferred=store.db.prepare('SELECT count(*) n FROM mail_deferred WHERE connector_id=?').get(c.id).n;return report;
 }
-export async function collect(store,c,options={}){const accounts=new MailAccounts(store,{get:()=>c}),client=accounts.client(c);client.on('error',()=>{});const abort=()=>client.close();options.signal?.addEventListener('abort',abort,{once:true});try{await client.connect();const since=loadRules(store.db).import_since;return await syncMail(store,c,client,dependencies().simpleParser,{since:since?new Date(since+'T00:00:00+03:00'):null,maxMessages:200,maxBytes:160*1024*1024,...options});}catch(e){if(e.disabled||options.signal?.aborted)throw e;const error=Error(safeMailError(e));error.needsLogin=Boolean(e.authenticationFailed);throw error;}finally{options.signal?.removeEventListener('abort',abort);try{await client.logout();}catch{client.close();}}}
+export async function collect(store,c,options={}){const accounts=new MailAccounts(store,{get:()=>c}),client=accounts.client(c);client.on('error',()=>{});const abort=()=>client.close();options.signal?.addEventListener('abort',abort,{once:true});try{await client.connect();const since=loadRules(store.db).import_since;return await syncMail(store,c,client,dependencies().simpleParser,{since:since?new Date(since+'T00:00:00+03:00'):null,maxMessages:200,maxBytes:160*1024*1024,...options});}catch(e){if(e.disabled||options.signal?.aborted)throw e;console.error('mail account',c.id,safeMailError(e),'['+mailErrorTag(e)+']');const error=Error(safeMailError(e));error.needsLogin=Boolean(e.authenticationFailed);throw error;}finally{options.signal?.removeEventListener('abort',abort);try{await client.logout();}catch{client.close();}}}

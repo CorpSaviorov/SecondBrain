@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import {BrainStore} from './store.mjs';
 import {ConnectorRegistry} from './connectors/registry.mjs';
-import {MailAccounts,dependencies,safeMailError} from './connectors/mail-accounts.mjs';
+import {MailAccounts,dependencies,safeMailError,mailErrorTag} from './connectors/mail-accounts.mjs';
 import {syncMail} from './connectors/imap-mail.mjs';
 import {storeMail} from './connectors/mail-record.mjs';
 const config={id:'email-gmail',provider:'email',driver:'imap-mail',config:{service:'gmail',account:'fixture@gmail.com',address:'fixture@gmail.com'}};
@@ -49,7 +49,9 @@ test('oversized mail is explicitly deferred without body download; broken folder
 test('mail settings keep app password outside DB/API, lock account namespace, isolate disabling',async()=>{
  const s=makeStore(),registry=new ConnectorRegistry(s);let connection;const accounts=new MailAccounts(s,registry,{clientFactory:options=>{connection=options;return {on(){},async connect(){},async list(){return [{path:'INBOX',flags:new Set()}];},async logout(){}};}});
  assert.throws(()=>accounts.save('email-gmail',{address:'Fixture@gmail.com',password:'MyGoogle9'}),/16 латинских букв/);accounts.save('email-gmail',{address:'Fixture@gmail.com',password:'abcd efgh ijkl mnop'});assert.deepEqual(await accounts.check('email-gmail'),{id:'email-gmail',service:'gmail',address:'fixture@gmail.com',password_saved:true,enabled:true,ok:true,folders:1,message:'Вход выполнен. Найдено папок: 1'});assert.equal(connection.auth.pass,'abcdefghijklmnop');assert.equal(connection.secure,true);assert.equal(connection.port,993);assert.equal(connection.logger,false);assert.ok(!JSON.stringify(registry.list()).includes('abcdefghijklmnop'));
- const parsed=await dependencies().simpleParser(rawFor(1));storeMail(s,registry.get('email-gmail'),rawFor(1),parsed,{folder:'INBOX',uid:1,uidValidity:1});assert.throws(()=>accounts.save('email-gmail',{address:'other@gmail.com',password:'new'}),/другого адреса/);registry.configure('email-gmail',{enabled:false});assert.equal(registry.get('email-yandex').enabled,false);assert.equal(s.stats().sources,1);assert.equal(registry.accepts('email',{account:'fixture@gmail.com'}),false);assert.equal((await registry.collect('email-gmail')).skipped,'disabled');assert.ok(!safeMailError(Error('secret app pass test')).includes('secret'));s.close();
+ const parsed=await dependencies().simpleParser(rawFor(1));storeMail(s,registry.get('email-gmail'),rawFor(1),parsed,{folder:'INBOX',uid:1,uidValidity:1});assert.throws(()=>accounts.save('email-gmail',{address:'other@gmail.com',password:'new'}),/другого адреса/);registry.configure('email-gmail',{enabled:false});assert.equal(registry.get('email-yandex').enabled,false);assert.equal(s.stats().sources,1);assert.equal(registry.accepts('email',{account:'fixture@gmail.com'}),false);assert.equal((await registry.collect('email-gmail')).skipped,'disabled');assert.ok(!safeMailError(Error('secret app pass test')).includes('secret'));
+ for(const code of ['NoConnection','ECONNRESET','ETIMEOUT','EAI_AGAIN'])assert.match(safeMailError(Object.assign(Error('x'),{code})),/Нет связи/);
+ assert.equal(mailErrorTag(Object.assign(Error('secret'),{code:'NoConnection'})),'NoConnection');assert.equal(mailErrorTag({responseStatus:'NO',response:'user secret@x'}),'NO');s.close();
 });
 test('Spam and Trash folders are not imported (by special-use flag or by name)',async()=>{
  const s=makeStore(),client=new FakeIMAP({INBOX:{uids:[1]},'[Gmail]/Спам':{uids:[2]},Trash:{uids:[3]},Junk:{uids:[4]}});

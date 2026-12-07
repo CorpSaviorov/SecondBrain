@@ -23,11 +23,16 @@ export class AttachmentIndex{
   child.on('close',code=>{clearTimeout(timer);const rows=out.split('\n').filter(Boolean).map(l=>{try{return JSON.parse(l);}catch{return null;}}).filter(Boolean);if(!rows.length&&code)reject(Error('Извлечение текста не удалось: '+err.slice(0,300)));else resolve(rows);});
   child.stdin.end(JSON.stringify(items.map(({id,path,name})=>({id,path,name}))));});}
  save(asset,row){const text=String(row?.text||''),now=new Date().toISOString(),db=this.store.db;
-  this.store.transaction(()=>{if(!db.prepare('SELECT 1 FROM assets WHERE id=? AND source_id=?').get(asset.id,asset.source_id))return;
+  return this.store.transaction(()=>{if(!db.prepare('SELECT 1 FROM assets WHERE id=? AND source_id=?').get(asset.id,asset.source_id))return false;
+   if(asset.textOnly){
+    if(!text.trim())return false;
+    const updated=db.prepare("UPDATE assets SET state='text-only',metadata=json_remove(json_set(metadata,'$.sha256',?,'$.storage','text-only'),'$.failed_sha256') WHERE id=? AND state='missing' AND path IS NULL").run(asset.sha256,asset.id);
+    if(!updated.changes)return false;
+   }
    db.prepare('INSERT OR REPLACE INTO asset_text VALUES(?,?,?,?,?,?,?)').run(asset.id,asset.source_id,row?.kind||null,text.length,text,row?.error||null,now);
    db.prepare('DELETE FROM asset_terms WHERE asset_id=?').run(asset.id);if(!text)return;
    const tf=new Map();for(const w of words(asset.name||''))for(const t of indexTerms(w))tf.set(t,(tf.get(t)||0)+3);for(const w of words(text))for(const t of indexTerms(w))tf.set(t,(tf.get(t)||0)+1);
-   const put=db.prepare('INSERT INTO asset_terms VALUES(?,?,?,?)');for(const [t,n]of tf)put.run(t,asset.source_id,asset.id,Math.min(n,40));});}
+   const put=db.prepare('INSERT INTO asset_terms VALUES(?,?,?,?)');for(const [t,n]of tf)put.run(t,asset.source_id,asset.id,Math.min(n,40));return true;});}
  async run({limit=Infinity}={}){if(this.running)return this.running;this.running=(async()=>{let done=0,withText=0;try{
    const todo=this.pending().slice(0,limit);for(let i=0;i<todo.length;i+=BATCH){const batch=todo.slice(i,i+BATCH),rows=new Map((await this.extract(batch)).map(r=>[r.id,r]));for(const a of batch){const r=rows.get(a.id)||{error:'Нет ответа извлекателя'};this.save(a,r);done++;if(r.text)withText++;}}
    return {checked:done,with_text:withText};}finally{this.running=null;}})();return this.running;}

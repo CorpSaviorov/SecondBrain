@@ -141,19 +141,38 @@ export class BrainStore{
   const cardPostings=new Map(allTerms.map(t=>[t,this.db.prepare('SELECT source_id,revision,tf FROM card_terms WHERE term=?').all(t).filter(r=>active.get(r.source_id)?.revision===r.revision)]));
   // Attachment text (PDF, DOCX, md…) counts for its parent record at half weight; the snippet then quotes the attachment.
   const assetPostings=new Map(allTerms.map(t=>[t,this.db.prepare('SELECT source_id,asset_id,tf FROM asset_terms WHERE term=?').all(t).filter(r=>active.has(r.source_id))]));
+  const readAttachment=this.db.prepare('SELECT t.text,s.name,s.mime,s.state FROM asset_text t JOIN assets s ON s.id=t.asset_id WHERE t.asset_id=?');
   for(const parsed of variants){
    const keys=[...new Set(parsed.terms.map(searchTerm))];
+   const attachmentMatches=new Map();
+   for(const key of keys)for(const row of assetPostings.get(key)){
+    const match=attachmentMatches.get(row.asset_id)??{id:row.asset_id,sourceId:row.source_id,terms:0,tf:0};
+    match.terms++;match.tf+=row.tf;attachmentMatches.set(row.asset_id,match);
+   }
+   const attachmentsBySource=new Map();
+   for(const match of attachmentMatches.values())if(match.terms===keys.length){
+    const list=attachmentsBySource.get(match.sourceId)??[];
+    list.push(match);attachmentsBySource.set(match.sourceId,list);
+   }
    const effective=new Map(allTerms.map(t=>{
     const rows=new Map([...postings.get(t)].map(([id,r])=>[id,{...r}]));
     if(!parsed.phrases.length)for(const c of cardPostings.get(t)){const old=rows.get(c.source_id);rows.set(c.source_id,{tf:(old?.tf||0)+c.tf*2,body:old?.body||0});}
-    if(!parsed.phrases.length)for(const a of assetPostings.get(t)){const old=rows.get(a.source_id);rows.set(a.source_id,{tf:(old?.tf||0)+a.tf*.5,body:old?.body||0,asset:old?.asset||a.asset_id,assetOnly:old?old.assetOnly:true});}
+    for(const a of assetPostings.get(t)){const old=rows.get(a.source_id);rows.set(a.source_id,{tf:(old?.tf||0)+a.tf*.5,body:old?.body||0,asset:old?.asset||a.asset_id,assetOnly:old?old.assetOnly:true});}
     return [t,rows];
    }));
    const smallest=keys.reduce((a,b)=>effective.get(a).size<=effective.get(b).size?a:b);
    for(const id of effective.get(smallest).keys()){
     if(!keys.every(k=>effective.get(k).has(id)))continue;
     const d=active.get(id),v=this.db.prepare('SELECT body FROM versions WHERE source_id=? AND revision=?').get(id,d.revision);
-    if(parsed.phrases.length){const fields=[normalizePhrase(d.title),normalizePhrase(v.body)];if(!parsed.phrases.every(p=>fields.some(f=>(' '+f+' ').includes(' '+p+' '))))continue;}
+    const containsPhrases=fields=>parsed.phrases.every(p=>fields.some(f=>(' '+f+' ').includes(' '+p+' ')));
+    const bodyHasAllWords=keys.every(k=>postings.get(k).has(id));
+    let matchingAttachment=null;
+    for(const match of (attachmentsBySource.get(id)??[]).sort((a,b)=>b.tf-a.tf)){
+     const a=readAttachment.get(match.id);
+     if(a?.state!=='text-only'&&bodyHasAllWords&&!parsed.phrases.length)continue;
+     if(a&&(!parsed.phrases.length||containsPhrases([normalizePhrase(a.name),normalizePhrase(a.text)]))){matchingAttachment={...a,id:match.id};break;}
+    }
+    if(parsed.phrases.length&&!matchingAttachment&&!containsPhrases([normalizePhrase(d.title),normalizePhrase(v.body)]))continue;
     let score=0;
     for(const t of keys){const df=effective.get(t).size,tf=effective.get(t).get(id).tf;score+=Math.log(1+(docs.length-df+0.5)/(df+0.5))*tf*2.2/(tf+1.2*(0.25+0.75*d.length/average));}
     const titleTerms=new Set(words(d.title+' '+path.basename(d.source_path||''))),titleKeys=new Set([...titleTerms].map(searchTerm));
@@ -161,16 +180,21 @@ export class BrainStore{
     score+=parsed.terms.filter(t=>searchTerm(t)!==t&&postings.get(t).has(id)).length*0.5;
     score+=parsed.terms.filter(t=>searchTerm(t)!==t&&titleTerms.has(t)).length*0.5;
     if(normalizePhrase(d.title)===parsed.phrase)score+=5;
+    if(matchingAttachment?.mime==='application/pdf')score+=3;
     const assessment=this.db.prepare('SELECT score FROM assessments WHERE source_id=? AND revision=?').get(id,d.revision);
     const svc=d.provider==='email'?serviceOf.get(id):null;if(svc&&(svc.category==='code'&&service!=='only'||service==='exclude'))continue;if(!svc&&service==='only')continue;
     const rank=rankedScore(score,{source_dates:d.source_date?[{value:d.source_date,basis:d.date_basis}]:[]},assessment,now,policy.ranking);
-    const literal=parsed.terms.map(t=>v.body.toLowerCase().indexOf(t)).filter(n=>n>=0),at=literal.length?Math.min(...literal):0;
+    const bodyLower=v.body.toLowerCase(),phraseAt=parsed.phrases.map(p=>bodyLower.indexOf(p)).find(n=>n>=0);
+    const literal=parsed.terms.map(t=>bodyLower.indexOf(t)).filter(n=>n>=0),at=phraseAt??(literal.length?Math.min(...literal):0);
     const viaAsset=keys.find(k=>effective.get(k).get(id).assetOnly),cardOnly=keys.some(k=>!postings.get(k).has(id));
     let snippet=v.body.slice(Math.max(0,at-100),Math.max(0,at-100)+360),attachment=null;
-    if(viaAsset||(!literal.length&&keys.some(k=>effective.get(k).get(id).asset))){const assetId=effective.get(viaAsset||keys.find(k=>effective.get(k).get(id).asset)).get(id).asset,a=this.db.prepare('SELECT t.text,s.name FROM asset_text t JOIN assets s ON s.id=t.asset_id WHERE t.asset_id=?').get(assetId);
-     if(a){const low=a.text.toLowerCase(),pos=parsed.terms.map(x=>low.indexOf(x)).filter(n=>n>=0),q=pos.length?Math.min(...pos):0;attachment={id:assetId,name:a.name};snippet='Вложение «'+a.name+'»: '+a.text.slice(Math.max(0,q-80),Math.max(0,q-80)+300);}}
+    if(matchingAttachment||!parsed.phrases.length&&(viaAsset||(!literal.length&&keys.some(k=>effective.get(k).get(id).asset)))){
+     const assetId=matchingAttachment?.id??effective.get(viaAsset||keys.find(k=>effective.get(k).get(id).asset)).get(id).asset,a=matchingAttachment??readAttachment.get(assetId);
+     if(a){const low=a.text.toLowerCase(),exact=parsed.phrases.map(p=>low.indexOf(p)).find(n=>n>=0);
+      const positions=parsed.terms.map(x=>low.indexOf(x)).filter(n=>n>=0),q=exact??(positions.length?Math.min(...positions):0);
+      attachment={id:assetId,name:a.name};snippet='Вложение «'+a.name+'»: '+a.text.slice(Math.max(0,q-80),Math.max(0,q-80)+300);}}
     if(svc)rank.score*=0.3;
-    const hit={...this.brief(d),...(svc?{service:{category:svc.category,rule:svc.rule}}:{}),score:rank.score,rank_factors:{lexical:score,freshness:rank.freshness_factor,usefulness:rank.usefulness_factor},match_type:viaAsset?'attachment':!parsed.phrases.length&&cardOnly?'source-card':'content',snippet,...(attachment?{attachment}:{}),match_offset:at};
+    const hit={...this.brief(d),...(svc?{service:{category:svc.category,rule:svc.rule}}:{}),score:rank.score,rank_factors:{lexical:score,freshness:rank.freshness_factor,usefulness:rank.usefulness_factor},match_type:matchingAttachment||viaAsset?'attachment':!parsed.phrases.length&&cardOnly?'source-card':'content',snippet,...(attachment?{attachment}:{}),match_offset:at};
     if(!hits.has(id)||hits.get(id).score<hit.score)hits.set(id,hit);
    }
   }

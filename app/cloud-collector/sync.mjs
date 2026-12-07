@@ -6,13 +6,25 @@ export function joinChatPages(main,older){
  const seen=new Map(),messages=[];for(const m of [...older].reverse().flatMap(p=>p.messages).concat(main.messages)){if(typeof m.id!=='string')throw Error('Message identity missing');if(seen.has(m.id)){if(stable(seen.get(m.id))!==stable(m))throw Error('Messages changed between pages');continue;}seen.set(m.id,m);messages.push(m);}
  return {...main,messages,page_info:{...main.page_info,has_previous_page:false},_secondbrain:{pages:older.length+1,older_pages_exhausted:true,all_branches_verified:false}};
 }
+const missingChatRetryMs = 24 * 60 * 60 * 1000;
 const lanes=provider=>provider==='chatgpt'?['main','tpp','archive','archive-tpp']:['main','archive'];
 export async function syncAccount({provider,get,ingest,known=[],checkpoint={},save=()=>{},isEnabled=async()=>true,pause=()=>Promise.resolve(),maxRequests=35,maxChats=5,quietSeconds=300}){
- const cp=checkpoint;cp.offsets??={};cp.pending??=[];cp.progress??={};let requests=0,changed=0,captured=0,partial=0;
+ const cp=checkpoint;cp.offsets??={};cp.pending??=[];cp.progress??={};let requests=0,changed=0,captured=0,partial=0,skippedNotFound=0;
+ // 2026-12-07: both ChatGPT and Claude — a chat deleted after it was listed must not stop the whole collection.
+ cp.unavailable??={};
+ for(const [id, entry] of Object.entries(cp.unavailable)){
+  if(entry.retryAfter<=Date.now())delete cp.unavailable[id];
+ }
  const seen=new Map(known.map(k=>[k.id,k]));
+ const excluded=new Set(known.filter(k=>k.excluded).map(k=>k.id));
+ if(excluded.size){
+  cp.pending=cp.pending.filter(p=>!excluded.has(p.id));
+  for(const id of excluded)delete cp.progress[id];
+  save(cp);
+ }
  const read=async p=>{if(!await isEnabled())throw Error('Connector disabled');if(requests>=maxRequests){const e=Error('Request budget reached');e.budget=true;throw e;}requests++;await pause();return get(p);};
  const errors=[];let workLanes;
- const consider=(item,org,project,projectId)=>{const id=provider==='chatgpt'?item.id:item.uuid;if(!uuid(id))throw Error('Conversation identity missing');const updated=provider==='chatgpt'?item.update_time:item.updated_at;if(typeof updated!=='string'||Number.isNaN(Date.parse(updated)))throw Error('Source update time missing');const old=seen.get(id);if(old&&!old.partial&&Date.parse(old.updated)>=Date.parse(updated))return false;const pending=cp.pending.find(p=>p.id===id);if(!pending)cp.pending.push({id,updated,org:org||null,project:project||null,project_id:projectId||null});else{if(project&&!pending.project){pending.project=project;pending.project_id=projectId;}if(Date.parse(updated)>Date.parse(pending.updated)){pending.updated=updated;delete cp.progress[id];}}return true;};
+ const consider=(item,org,project,projectId)=>{const id=provider==='chatgpt'?item.id:item.uuid;if(!uuid(id))throw Error('Conversation identity missing');if(excluded.has(id))return false;const updated=provider==='chatgpt'?item.update_time:item.updated_at;if(typeof updated!=='string'||Number.isNaN(Date.parse(updated)))throw Error('Source update time missing');const unavailable=cp.unavailable?.[id];if(unavailable&&Date.parse(updated)<=Date.parse(unavailable.updated))return false;const old=seen.get(id);if(old&&!old.partial&&Date.parse(old.updated)>=Date.parse(updated))return false;const pending=cp.pending.find(p=>p.id===id);if(!pending)cp.pending.push({id,updated,org:org||null,project:project||null,project_id:projectId||null});else{if(project&&!pending.project){pending.project=project;pending.project_id=projectId;}if(Date.parse(updated)>Date.parse(pending.updated)){pending.updated=updated;delete cp.progress[id];}}return true;};
  if(provider==='claude'){
   const orgs=await read('/api/organizations');if(!Array.isArray(orgs)||!orgs.length||orgs.some(o=>!uuid(o.uuid)))throw Error('Claude organizations unavailable');cp.orgs=orgs.filter(o=>!Array.isArray(o.capabilities)||o.capabilities.includes('chat')).map(o=>o.uuid);if(!cp.orgs.length)throw Error('No readable chat organization');
   cp.pending.forEach(p=>p.org??=cp.org||cp.orgs[0]);workLanes=cp.orgs.flatMap(org=>['main','archive'].map(lane=>({key:org+':'+lane,org,lane})));save(cp);
@@ -62,8 +74,22 @@ export async function syncAccount({provider,get,ingest,known=[],checkpoint={},sa
    }else{raw=await read(`/api/organizations/${item.org||cp.org}/chat_conversations/${id}?tree=True&rendering_mode=messages`);if(raw.uuid!==id||!Array.isArray(raw.chat_messages))throw Error('Claude conversation format changed');}
    if(!await isEnabled())break;
    if(item.project)raw._secondbrain_project_name=item.project;
-   const receipt=await ingest(raw);if(receipt.pending||receipt.imported!==1)throw Error('No complete canonical receipt');changed+=receipt.changed||0;captured++;delete cp.progress[id];cp.pending.splice(candidateIndex,1);save(cp);
-  }catch(e){if(!e.budget)throw e;const progress=cp.progress[id];if(progress){const staged=joinChatPages(progress.main,progress.older);staged.page_info.has_previous_page=true;staged._secondbrain.older_pages_exhausted=false;await ingest(staged);partial++;save(cp);}break;}
+   const receipt=await ingest(raw);
+   const forgotten=receipt.results?.length===1&&receipt.results[0].skipped==='forgotten-record';
+   if(!forgotten&&(receipt.pending||receipt.imported!==1))throw Error('No complete canonical receipt');
+   if(!forgotten){changed+=receipt.changed||0;captured++;}
+   if(cp.unavailable)delete cp.unavailable[id];delete cp.progress[id];cp.pending.splice(candidateIndex,1);save(cp);
+  }catch(e){
+   if(e.status===404&&e.phase==='resource'){
+    // A conversation can disappear after it was listed. Preserve canonical data.
+    cp.unavailable[id]={updated:item.updated,retryAfter:Date.now()+missingChatRetryMs};
+    delete cp.progress[id];
+    cp.pending.splice(candidateIndex,1);
+    save(cp);
+    skippedNotFound++;
+    continue;
+   }
+   if(!e.budget)throw e;const progress=cp.progress[id];if(progress){const staged=joinChatPages(progress.main,progress.older);staged.page_info.has_previous_page=true;staged._secondbrain.older_pages_exhausted=false;await ingest(staged);partial++;save(cp);}break;}
  }
- return {changed,captured,partial,requests,remaining:cp.pending.length,checkpoint:cp,catalog_scan_complete:workLanes.every(l=>cp.catalogSeen[l.key]&&(cp.offsets[l.key]===0||cp.backfillDone[l.key]))&&(provider!=='chatgpt'||cp.projectsSeen===true)&&!errors.length,errors,catalog_coverage:provider==='chatgpt'?'main,tpp,archive,archive-tpp; every project listed separately ('+(cp.projects?.length??'?')+' projects)':'main and archive for all returned chat-capable organizations',attachments_bytes_verified:false};
+ return {changed,captured,partial,requests,skipped_not_found:skippedNotFound,remaining:cp.pending.length,checkpoint:cp,catalog_scan_complete:workLanes.every(l=>cp.catalogSeen[l.key]&&(cp.offsets[l.key]===0||cp.backfillDone[l.key]))&&(provider!=='chatgpt'||cp.projectsSeen===true)&&!errors.length,errors,catalog_coverage:provider==='chatgpt'?'main,tpp,archive,archive-tpp; every project listed separately ('+(cp.projects?.length??'?')+' projects)':'main and archive for all returned chat-capable organizations',attachments_bytes_verified:false};
 }
