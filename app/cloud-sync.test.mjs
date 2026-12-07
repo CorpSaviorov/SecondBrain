@@ -6,6 +6,13 @@ test('large chat checkpoints and canonical partial packet resume without losing 
 test('changed overlapping messages reject a mixed source version',()=>{assert.throws(()=>joinChatPages(main,[{messages:[message('new','Изменённая версия')]}]),/changed/);});
 test('disabled account stops before data requests or ingestion; unchanged source skips detail fetch',async()=>{const f=fixture();await assert.rejects(syncAccount({provider:'chatgpt',get:f.get,ingest:f.ingest,isEnabled:async()=>false}),/disabled/);assert.equal(f.calls.length,0);const r=await syncAccount({provider:'chatgpt',get:f.get,ingest:f.ingest,known:[{id,updated:'2026-11-16T12:00:00Z',partial:false}]});assert.equal(r.captured,0);assert.equal(f.calls.length,5);});
 test('nonadvancing catalog cannot be reported as a complete scan',async()=>{await assert.rejects(syncAccount({provider:'chatgpt',get:async()=>({items:[],total:10}),ingest:async()=>{throw Error('must not ingest');}}),/pagination/);});
+test('a forgotten chat is skipped in the catalog and in a concurrent final receipt',async()=>{
+ const f=fixture(),checkpoint={pending:[{id,updated:'2026-11-16T12:00:00Z'}],progress:{[id]:{}}};
+ const excluded=await syncAccount({provider:'chatgpt',get:f.get,ingest:f.ingest,known:[{id,excluded:true}],checkpoint});
+ assert.equal(excluded.remaining,0);assert.equal(f.saved.length,0);assert.equal(checkpoint.progress[id],undefined);
+ const forgotten=await syncAccount({provider:'chatgpt',get:f.get,ingest:async()=>({pending:0,imported:0,results:[{skipped:'forgotten-record'}]})});
+ assert.equal(forgotten.remaining,0);assert.equal(forgotten.captured,0);
+});
 test('Claude scans readable organizations and archived lists independently',async()=>{
  const org1='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',org2='bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',calls=[],saved=[];
  const r=await syncAccount({provider:'claude',get:async p=>{calls.push(p);if(p==='/api/organizations')return [{uuid:org1,capabilities:['chat']},{uuid:org2,capabilities:['chat']}];if(p.includes('chat_conversations_v2'))return {data:p.includes(org2)&&p.includes('archived=true')?[{uuid:id,updated_at:'2026-11-16T12:00:00Z'}]:[],has_more:false};return {uuid:id,chat_messages:[]};},ingest:async raw=>{saved.push(raw);return {imported:1,changed:1};}});
@@ -29,6 +36,67 @@ test('ChatGPT project chats missing from the general list are found through each
 test('a broken project list is reported, not counted as a complete scan',async()=>{
  const r=await syncAccount({provider:'chatgpt',get:async p=>p.startsWith('/backend-api/conversations?')?{items:[],total:0}:{unexpected:true},ingest:async()=>({imported:1})});
  assert.equal(r.catalog_scan_complete,false);assert.equal(r.errors[0].scope,'projects');
+});
+
+test('ChatGPT skips a missing queued chat and keeps collecting; a newer revision is tried',async()=>{
+ const f=fixture();
+ const missingId='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+ let updated='2026-11-17T12:00:00Z',missing=true,detailRequests=0;
+ const get=async route=>{
+  if(route.includes('/conversations/'+missingId)){
+   detailRequests++;
+   if(missing)throw Object.assign(Error('Not found'),{status:404,phase:'resource'});
+   return {...structuredClone(main),conversation_id:missingId,page_info:{has_previous_page:false}};
+  }
+  const page=await f.get(route);
+  if(route.startsWith('/backend-api/conversations?')&&page.items.length){
+   page.items.push({id:missingId,update_time:updated});
+   page.total++;
+  }
+  return page;
+ };
+ const run=checkpoint=>syncAccount({provider:'chatgpt',get,ingest:f.ingest,checkpoint,
+  save:f.save,known:f.saved.map(chat=>({id:chat.conversation_id,updated,partial:false}))});
+ const first=await run({});
+ assert.equal(first.skipped_not_found,1);
+ assert.equal(first.captured,1);
+ assert.equal(first.remaining,0);
+ assert.equal(f.saved[0].conversation_id,id);
+ assert.equal(f.cp().unavailable[missingId].updated,updated);
+ assert.equal((await run(f.cp())).skipped_not_found,0);
+ assert.equal(detailRequests,1);
+ updated='2026-11-18T12:00:00Z';
+ missing=false;
+ assert.equal((await run(f.cp())).captured,1);
+ assert.equal(f.saved.at(-1).conversation_id,missingId);
+ assert.equal(f.cp().unavailable[missingId],undefined);
+});
+
+test('Claude skips a deleted queued chat (404) and still collects the others; a newer revision is tried',async()=>{
+ const org='11111111-1111-4111-8111-111111111111',gone='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',ok='cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+ let updated='2026-12-07T17:43:35Z',missing=true,reads=0;const saved=[];
+ const get=async route=>{
+  if(route==='/api/organizations')return [{uuid:org,capabilities:['chat']}];
+  if(route.includes('/chat_conversations_v2'))return new URL(route,'http://x').searchParams.get('archived')==='true'?{data:[],has_more:false}:{data:[{uuid:gone,updated_at:updated},{uuid:ok,updated_at:'2026-12-07T10:00:00Z'}],has_more:false};
+  if(route.includes('/chat_conversations/'+gone)){reads++;if(missing)throw Object.assign(Error('Ошибка чтения аккаунта (404)'),{status:404,phase:'resource'});return {uuid:gone,chat_messages:[]};}
+  if(route.includes('/chat_conversations/'+ok))return {uuid:ok,chat_messages:[]};
+  throw Error('unexpected '+route);};
+ let cp={};const run=()=>syncAccount({provider:'claude',get,ingest:async raw=>{saved.push(raw.uuid);return {imported:1,changed:1};},checkpoint:cp,save:c=>{cp=c;},quietSeconds:0,known:saved.map(id=>({id,updated:'2026-12-07T10:00:00Z',partial:false}))});
+ const first=await run();
+ assert.equal(first.skipped_not_found,1);assert.deepEqual(saved,[ok]);assert.equal(first.remaining,0);assert.equal(cp.unavailable[gone].updated,updated);
+ assert.equal((await run()).skipped_not_found,0);assert.equal(reads,1);
+ updated='2026-12-07T19:00:00Z';missing=false;await run();
+ assert.deepEqual(saved,[ok,gone]);assert.equal(cp.unavailable[gone],undefined);
+});
+
+test('ChatGPT still reports 404s from the catalog or account session',async()=>{
+ const f=fixture();
+ for(const [prefix,phase] of [['/backend-api/conversations?','resource'],['/backend-api/conversations/'+id,'session']]){
+  const error=Object.assign(Error('Not found'),{status:404,phase});
+  const get=route=>route.startsWith(prefix)?Promise.reject(error):f.get(route);
+  await assert.rejects(syncAccount({provider:'chatgpt',get,ingest:f.ingest}),e=>e===error);
+ }
+ assert.equal(f.saved.length,0);
 });
 test('history pass reads up to five pages per run and is not restarted within a week',async()=>{
  const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0'),all=Array.from({length:100},(_,i)=>({id:id(i),update_time:'2026-11-01T00:00:00Z'})),calls=[];

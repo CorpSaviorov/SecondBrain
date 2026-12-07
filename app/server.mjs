@@ -14,6 +14,7 @@ import {CardWorker} from './card-worker.mjs';
 import {cloudAction} from './connectors/cloud-account.mjs';
 import {MailAccounts} from './connectors/mail-accounts.mjs';
 import {AttachmentIndex} from './attachment-index.mjs';
+import {pendingChatGptPdfs,resolveChatPdfs} from './chat-pdf-assets.mjs';
 import {loadRules,saveRules,reclassify,CATEGORY_NAMES} from './lib/mail-filter.mjs';
 import {openMailSetup} from './connectors/mail-browser.mjs';
 import {telegramBot,startTelegramLoop} from './connectors/telegram-bot.mjs';
@@ -29,6 +30,15 @@ import {Health} from './health.mjs';
 const root=path.dirname(fileURLToPath(import.meta.url)),port=Number(process.env.BRAIN_PORT||8877),store=new BrainStore();
 resolvePendingCaptures(store);
 const registry=new ConnectorRegistry(store),modelProvider=new ModelProvider(store),recordViews=new RecordViews(store),attachments=new AttachmentIndex(store),cardWorker=new CardWorker(store,modelProvider),mailAccounts=new MailAccounts(store,registry);let syncing=false;
+let pdfSync=null;
+function syncChatPdfs(){
+ if(!pdfSync)pdfSync=resolveChatPdfs(store,{index:attachments}).finally(()=>{pdfSync=null;});
+ return pdfSync;
+}
+async function indexAttachments(){
+ try{const r=await syncChatPdfs();if(r.matched)console.log('Chat PDF texts added: '+r.matched);}catch(e){console.error('chat PDF extraction',e.code||e.name);}
+ try{const r=await attachments.run();if(r.checked)console.log('Attachment text: checked '+r.checked+', with text '+r.with_text);}catch(e){console.error('attachments',e.message);}
+}
 try{const c=reclassify(store.db);console.log('Mail filter: '+JSON.stringify(c));}catch(e){console.error('mail filter',e.message);}
 // 2026-11-27: automatic projects (Luna, same budget as the cards) and Windows notifications about failures.
 const autoProjects=new AutoProjects(store,modelProvider,recordViews,{gate:()=>cardWorker.gate(),busy:()=>Boolean(cardWorker.running)});
@@ -131,7 +141,23 @@ const server=http.createServer(async(req,res)=>{
   if(req.method==='POST'&&u.pathname==='/api/connectors')return send(res,200,{connector:registry.register(await readBody(req))});
   if(req.method==='POST'&&u.pathname.startsWith('/api/connectors/')){const id=decodeURIComponent(u.pathname.slice('/api/connectors/'.length));return send(res,200,{connector:registry.configure(id,await readBody(req))});}
   if(req.method==='POST'&&u.pathname.startsWith('/api/collect/'))return send(res,200,await registry.collect(decodeURIComponent(u.pathname.slice('/api/collect/'.length))));
-  if(req.method==='GET'&&u.pathname==='/api/known')return send(res,200,{sources:store.db.prepare('SELECT external_id,source_date,coverage,length FROM sources WHERE provider=? AND account=?').all(q.provider,q.account||registry.defaultAccount(q.provider,q.connector_id)).map(r=>({id:r.external_id,updated:r.source_date,length:r.length,partial:Boolean(JSON.parse(r.coverage).partial)}))});
+  if(req.method==='GET'&&u.pathname==='/api/known'){
+   const account=q.account||registry.defaultAccount(q.provider,q.connector_id);
+   const sources=store.db.prepare('SELECT external_id,source_date,coverage,length FROM sources WHERE provider=? AND account=?').all(q.provider,account).map(r=>({id:r.external_id,updated:r.source_date,length:r.length,partial:Boolean(JSON.parse(r.coverage).partial)}));
+   if(q.include_excluded==='1'&&['chatgpt','claude'].includes(q.provider)){
+    const prefix=q.provider+':'+(account==='personal'?'':account+':');
+    for(const entry of store.db.prepare('SELECT substr(id,?) AS external_id FROM forgotten_records WHERE substr(id,1,?)=?').all(prefix.length+1,prefix.length,prefix)){
+     if(/^[a-f0-9-]{36}$/i.test(entry.external_id))sources.push({id:entry.external_id,excluded:true});
+    }
+   }
+   return send(res,200,{sources});
+  }
+  if(u.pathname==='/api/chatgpt-pdfs'&&['GET','POST'].includes(req.method)){
+   const c=registry.get(q.connector_id);
+   if(origin||!c?.enabled||c.provider!=='chatgpt'||c.driver!=='cloud-account')return send(res,403,{error:'ChatGPT PDF collection is unavailable'});
+   if(req.method==='GET')return send(res,200,{pending:pendingChatGptPdfs(store,c.config.account||'personal')});
+   return send(res,200,await syncChatPdfs());
+  }
   if(req.method==='POST'&&u.pathname==='/api/collector-report'){const p=await readBody(req);if(!registry.accepts(p.provider)||!['ready','error','not-connected'].includes(p.status)||p.payload?.host?.includes('Obsidian'))throw Error('This account connector is disabled or requires an independent adapter');store.state(p.provider,p.status,p.payload||{});return send(res,200,{saved:true});}
   if(req.method==='GET'&&u.pathname==='/api/sources')return send(res,200,{results:store.list(q)});
   if(req.method==='GET'&&u.pathname==='/api/search')return send(res,200,store.search(q.q||'',q));
@@ -195,7 +221,7 @@ const server=http.createServer(async(req,res)=>{
  }catch(e){send(res,e.statusCode||400,{error:e.message});}
 });
 server.on('error',e=>{console.error(e.code==='EADDRINUSE'?'SecondBrain is already running on port '+port:e.message);store.close();process.exit(1);});
-server.listen(port,'127.0.0.1',()=>{console.log('SecondBrain local: http://127.0.0.1:'+server.address().port);if(process.env.BRAIN_TELEGRAM_LOOP!=='off')startTelegramLoop(telegramBot(store,registry));if(process.env.BRAIN_CARD_WORKER!=='off')cardWorker.start();setTimeout(()=>attachments.run().then(r=>{if(r.checked)console.log('Attachment text: checked '+r.checked+', with text '+r.with_text);recordViews.neighbourCache=null;}).catch(e=>console.error('attachments',e.message)),5000);setInterval(()=>attachments.run().catch(e=>console.error('attachments',e.message)),15*60*1000).unref();const warm=()=>{try{recordViews.neighbours();}catch(e){console.error('warm neighbours',e.message);}};setTimeout(warm,1500);setInterval(warm,120000).unref();});
+server.listen(port,'127.0.0.1',()=>{console.log('SecondBrain local: http://127.0.0.1:'+server.address().port);if(process.env.BRAIN_TELEGRAM_LOOP!=='off')startTelegramLoop(telegramBot(store,registry));if(process.env.BRAIN_CARD_WORKER!=='off')cardWorker.start();setTimeout(indexAttachments,5000);setInterval(indexAttachments,15*60*1000).unref();const warm=()=>{try{recordViews.neighbours();}catch(e){console.error('warm neighbours',e.message);}};setTimeout(warm,1500);setInterval(warm,120000).unref();});
 const timer=setInterval(()=>{collect().catch(e=>store.state('local-sync','error',{error:e.message}));},15*60*1000);timer.unref();
 // Mail history backfill (user, 2026-11-18): while a mailbox still has unread history (state backfill), pull the next
 // batch (up to 200 e-mails) every minute instead of waiting 15 minutes. New mail afterwards keeps the 15-minute cycle.
