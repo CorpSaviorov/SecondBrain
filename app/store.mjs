@@ -169,7 +169,7 @@ export class BrainStore{
     let matchingAttachment=null;
     for(const match of (attachmentsBySource.get(id)??[]).sort((a,b)=>b.tf-a.tf)){
      const a=readAttachment.get(match.id);
-     if(a?.state!=='text-only'&&bodyHasAllWords&&!parsed.phrases.length)continue;
+     if(!['text-only','text-with-original'].includes(a?.state)&&bodyHasAllWords&&!parsed.phrases.length)continue;
      if(a&&(!parsed.phrases.length||containsPhrases([normalizePhrase(a.name),normalizePhrase(a.text)]))){matchingAttachment={...a,id:match.id};break;}
     }
     if(parsed.phrases.length&&!matchingAttachment&&!containsPhrases([normalizePhrase(d.title),normalizePhrase(v.body)]))continue;
