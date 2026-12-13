@@ -13,7 +13,7 @@ const extensions = new Set(('pdf doc docx docm odt txt md xls xlsx xlsm ods csv 
 const ext = name => path.extname(name).slice(1).toLowerCase();
 export const supportedChatAttachment = name => typeof name === 'string' && name.length <= 240 &&
   !/[/\\\u0000-\u001f]/u.test(name) && extensions.has(ext(name));
-const slow = /\.(?:png|jpe?g|gif|webp|bmp|tiff?|heic|mp3|wav|m4a|aac|ogg|opus|flac|wma|mp4|mov|mkv|webm|avi|m4v)$/i;
+const slow = /\.(?:mp3|wav|m4a|aac|ogg|opus|flac|wma|mp4|mov|mkv|webm|avi|m4v)$/i;
 const trackClause = "(json_extract(a.metadata,'$.chat_attachment')=1 OR json_extract(a.metadata,'$.chat_pdf')=1)";
 const uuid = value => typeof value === 'string' && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(value);
 const normalizedName = name => name.normalize('NFC').toLowerCase();

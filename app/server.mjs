@@ -31,12 +31,19 @@ const root=path.dirname(fileURLToPath(import.meta.url)),port=Number(process.env.
 resolvePendingCaptures(store);
 const registry=new ConnectorRegistry(store),modelProvider=new ModelProvider(store),recordViews=new RecordViews(store),attachments=new AttachmentIndex(store),cardWorker=new CardWorker(store,modelProvider),mailAccounts=new MailAccounts(store,registry);let syncing=false;
 let attachmentSync=null;
+let attachmentSyncRequested=false;
 function syncAttachments(){
  if(!attachmentSync)attachmentSync=(async()=>{
   const folder=process.env.BRAIN_ATTACHMENT_INBOX||path.join(path.dirname(path.dirname(store.filename)),'Inbox','Files');
   await registerInboxAttachments(store,folder);
   return resolveChatAttachments(store,{index:attachments});
- })().finally(()=>{attachmentSync=null;});
+ })().finally(()=>{
+  attachmentSync=null;
+  if(attachmentSyncRequested){
+   attachmentSyncRequested=false;
+   syncAttachments().catch(e=>console.error('attachment extraction',e.code||e.name));
+  }
+ });
  return attachmentSync;
 }
 async function indexAttachments(){
@@ -161,6 +168,7 @@ const server=http.createServer(async(req,res)=>{
    if(origin||!c?.enabled||!['chatgpt','claude'].includes(c.provider)||c.driver!=='cloud-account')return send(res,403,{error:'Cloud attachment collection is unavailable'});
    if(req.method==='GET')return send(res,200,{pending:pendingCloudAttachments(store,c.provider,c.config.account||'personal')});
    if(q.background==='1'){
+    if(attachmentSync)attachmentSyncRequested=true;
     syncAttachments().catch(e=>console.error('attachment extraction',e.code||e.name));
     return send(res,202,{scheduled:true});
    }
