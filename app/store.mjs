@@ -8,6 +8,7 @@ import {rankingOptions,rankedScore,dateMillis} from './lib/ranking.mjs';
 import {parseQuery} from './lib/query.mjs';
 import {projectGroup,projectId} from './project-groups.mjs';
 import {initializeDeletion,importPolicy} from './record-deletion.mjs';
+import {initializeAttachmentStorage} from './lib/attachment-storage.mjs';
 
 export const DEFAULT_DB=fileURLToPath(new URL('../store/brain.sqlite',import.meta.url));
 const stable=x=>Array.isArray(x)?x.map(stable):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,stable(x[k])])):x;
@@ -61,6 +62,7 @@ export class BrainStore{
    CREATE VIRTUAL TABLE IF NOT EXISTS source_fts USING fts5(source_id UNINDEXED,title,body,tokenize='unicode61');`);
   if(this.db.prepare("SELECT value FROM brain_meta WHERE key='schema'").get().value!=='secondbrain-canonical-v1')throw Error('Unknown canonical database schema');
   initializeDeletion(this.db);
+  initializeAttachmentStorage(this);
  }
  transaction(fn){this.db.exec('BEGIN IMMEDIATE');try{const r=fn();this.db.exec('COMMIT');return r;}catch(e){this.db.exec('ROLLBACK');throw e;}}
  ingest(record,{raw,transport='import',persistRaw=true}={}){
@@ -141,7 +143,7 @@ export class BrainStore{
   const cardPostings=new Map(allTerms.map(t=>[t,this.db.prepare('SELECT source_id,revision,tf FROM card_terms WHERE term=?').all(t).filter(r=>active.get(r.source_id)?.revision===r.revision)]));
   // Attachment text (PDF, DOCX, md…) counts for its parent record at half weight; the snippet then quotes the attachment.
   const assetPostings=new Map(allTerms.map(t=>[t,this.db.prepare('SELECT source_id,asset_id,tf FROM asset_terms WHERE term=?').all(t).filter(r=>active.has(r.source_id))]));
-  const readAttachment=this.db.prepare('SELECT t.text,s.name,s.mime,s.state FROM asset_text t JOIN assets s ON s.id=t.asset_id WHERE t.asset_id=?');
+  const readAttachment=this.db.prepare('SELECT coalesce(b.text,t.text) text,s.name,s.mime,s.state FROM asset_text t JOIN assets s ON s.id=t.asset_id LEFT JOIN asset_text_bodies b ON b.hash=t.body_hash WHERE t.asset_id=?');
   for(const parsed of variants){
    const keys=[...new Set(parsed.terms.map(searchTerm))];
    const attachmentMatches=new Map();

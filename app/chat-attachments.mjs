@@ -29,6 +29,8 @@ export function registerChatAttachments(store, sourceId, raw) {
   const existing = new Set(store.db.prepare("SELECT name,bytes FROM assets WHERE source_id=? AND (path IS NOT NULL OR state='text-only')")
     .all(sourceId).map(a => fileKey(a.name, a.bytes)));
   const add = store.db.prepare('INSERT OR IGNORE INTO assets(id,source_id,name,path,mime,bytes,state,metadata) VALUES(?,?,?,NULL,?,?,?,?)');
+  const previousInline = store.db.prepare(`SELECT 1 FROM assets WHERE id=? AND
+    (json_extract(metadata,'$.sha256')=? OR json_extract(metadata,'$.inline_text')=?)`);
   let count = 0;
   const seen = new Set();
   for (const message of messages) {
@@ -48,8 +50,11 @@ export function registerChatAttachments(store, sourceId, raw) {
         const fileId = source.provider==='claude'
           ? (uuid(ref.file_uuid) ? ref.file_uuid : null)
           : (typeof ref.id === 'string' && /^file[-_][0-9A-Za-z]{10,64}$/.test(ref.id) ? ref.id : null);
-        const id = hash({ sourceId, fileId, name, bytes });
-        if (existing.has(fileKey(name, bytes)) || seen.has(id)) continue;
+        const previousId=hash({sourceId,fileId,name,bytes});
+        const inlineHash=inline===null?null:hash(inline);
+        const id=inlineHash&&!previousInline.get(previousId,inlineHash,inline)
+          ?hash({sourceId,inlineHash,name,bytes}):previousId;
+        if ((!fileId&&inline===null&&existing.has(fileKey(name, bytes))) || seen.has(id)) continue;
         const mime = ext(name)==='pdf'?'application/pdf':'application/octet-stream';
         const organization = [raw._secondbrain_org_uuid, raw.organization_uuid, raw.organization?.uuid].find(uuid);
         if (add.run(id, sourceId, name, mime, bytes, 'missing',
@@ -68,10 +73,10 @@ export async function registerInboxAttachments(store, inbox) {
   let count=0;
   for await (const file of localFiles(inbox)) {
     try {
-      const {size,mtimeMs}=await fs.lstat(file);
+      const {size,mtimeMs,ctimeMs}=await fs.lstat(file);
       if(size<=0||size>MAX_LOCAL_ATTACHMENT_BYTES) continue;
       const name=path.basename(file),relative=path.relative(inbox,file);
-      const fingerprint=hash({relative,size,mtimeMs});
+      const fingerprint=hash({relative,size,mtimeMs,ctimeMs});
       if(known.get(fingerprint))continue;
       const digest=await fileDigest(file,{name,bytes:size});
       if(!digest)continue;
@@ -81,8 +86,11 @@ export async function registerInboxAttachments(store, inbox) {
         coverage:{saved_text:false},metadata:{ingest:'attachment-inbox'}});
       if(receipt.skipped||!receipt.id)continue;
       const mime=ext(name)==='pdf'?'application/pdf':'application/octet-stream';
-      if(add.run(hash({sourceId:receipt.id,name,bytes:size}),receipt.id,name,mime,size,'missing',
+      const assetId=hash({sourceId:receipt.id,name,bytes:size});
+      if(add.run(assetId,receipt.id,name,mime,size,'missing',
         json({chat_attachment:true,local_file:file,local_fingerprint:fingerprint})).changes)count++;
+      else store.db.prepare("UPDATE assets SET metadata=json_set(metadata,'$.local_fingerprint',?,'$.local_file',?) WHERE id=?")
+        .run(fingerprint,file,assetId);
     }catch(error){if(!ignored.has(error.code))throw error;}
   }
   return count;
@@ -195,6 +203,14 @@ export async function resolveChatAttachments(store, {
   if (!refs.length) return { matched: 0, pending: 0, ambiguous: 0 };
   const names = new Set(refs.map(a => normalizedName(a.name)));
   const keys = new Set(refs.map(a => fileKey(a.name, a.bytes)));
+  const providerIdsByName = new Map();
+  for (const asset of refs) {
+    const {provider,provider_file_id}=JSON.parse(asset.metadata);
+    if(!provider_file_id)continue;
+    const key=fileKey(asset.name,asset.bytes),ids=providerIdsByName.get(key)??new Set();
+    ids.add(provider+':'+provider_file_id);
+    providerIdsByName.set(key,ids);
+  }
   const files = new Map();
   for (const root of roots) {
     for await (const file of localFiles(root)) {
@@ -228,7 +244,7 @@ export async function resolveChatAttachments(store, {
         if(!details.local_file&&(await fs.lstat(candidate)).isFile())await fs.rm(candidate,{force:true});
       } catch (error) { if (!ignored.has(error.code)) throw error; }
     }
-    if (!selected && !details.local_file) {
+    if (!selected && !details.local_file && (providerIdsByName.get(fileKey(asset.name,asset.bytes))?.size??0)<2) {
       for (const file of files.get(fileKey(asset.name, asset.bytes)) ?? []) {
         try {
           const sha256 = await fileDigest(file,asset);
@@ -254,26 +270,28 @@ export async function resolveChatAttachments(store, {
   if(ordinary.length)batches.push(ordinary);
   if(slowAsset)batches.push([slowAsset]);
   for (const batch of batches) {
-    const output = new Map((await index.extract(batch)).map(row => [row.id, row]));
-    for (const asset of batch) {
-      const row = output.get(asset.id);
-      if (!row?.text?.trim() && !row?.retain_original) {
-        noText++;
-        if (row && (!row.error || row.error === 'no-extractable-text')) {
-          store.db.prepare("UPDATE assets SET metadata=json_set(metadata,'$.failed_sha256',?) WHERE id=? AND path IS NULL AND state='missing'")
-            .run(asset.sha256, asset.id);
+    try {
+      const output = new Map((await index.extract(batch)).map(row => [row.id, row]));
+      for (const asset of batch) {
+        const row = output.get(asset.id);
+        if (!row?.text?.trim() && !row?.retain_original) {
+          noText++;
+          if (row && (!row.error || row.error === 'no-extractable-text')) {
+            store.db.prepare("UPDATE assets SET metadata=json_set(metadata,'$.failed_sha256',?) WHERE id=? AND path IS NULL AND state='missing'")
+              .run(asset.sha256, asset.id);
+          }
+          continue;
         }
-        continue;
+        try {
+          if (await fileDigest(asset.path,asset)!==asset.sha256 || importPolicy(store.db, asset.source_id)) continue;
+          if(row.retain_original)asset.retainedPath=await retainOriginal(store,asset);
+          if(index.save(asset,row)){
+            if(asset.temporary)await fs.rm(asset.path,{force:true});
+            matched++;
+          }
+        } catch (error) { if (!ignored.has(error.code)) throw error; }
       }
-      try {
-        if (await fileDigest(asset.path,asset)!==asset.sha256 || importPolicy(store.db, asset.source_id)) continue;
-        if(row.retain_original)asset.retainedPath=await retainOriginal(store,asset);
-        if(index.save(asset,row)){
-          if(asset.temporary)await fs.rm(asset.path,{force:true});
-          matched++;
-        }
-      } catch (error) { if (!ignored.has(error.code)) throw error; }
-    }
+    } finally { index.release(batch); }
   }
   return { matched, pending: refs.length - matched, ambiguous, noText };
 }
