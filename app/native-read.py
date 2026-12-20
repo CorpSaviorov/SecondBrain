@@ -6,6 +6,11 @@ from intake import read_snapshot
 request=json.load(sys.stdin)
 provider=request['provider']
 settings=request['config']
+if provider=='antigravity' and settings['format']=='antigravity-transcript':
+    from antigravity_history import collect
+    packet=collect(settings['roots'],request.get('checkpoint',{}),settings.get('quiet_seconds',3))
+    print(json.dumps(packet,ensure_ascii=True))
+    sys.exit(0)
 config={'sources':[{'root':p,'format':settings['format']} for p in settings['roots']],'quiet_seconds':settings.get('quiet_seconds',300)}
 previous=request.get('checkpoint',{})
 result={'sources':[], 'deferred':0, 'errors':[], 'skipped_nonconversations':0, 'checkpoint':dict(previous)}

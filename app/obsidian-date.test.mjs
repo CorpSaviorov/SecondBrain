@@ -1,0 +1,37 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {BrainStore} from './store.mjs';
+import {collect} from './connectors/markdown-folder.mjs';
+
+test('Markdown dates survive a legacy checkpoint and count new notes once', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'brain-note-date-'));
+  const store = new BrainStore(':memory:');
+  t.after(() => { store.close(); fs.rmSync(root, {recursive:true, force:true}); });
+  const connector = {id:'obsidian', provider:'obsidian', config:{root}};
+  const sync = () => collect(store, connector, {isEnabled:() => true});
+  const file = path.join(root, 'note.md');
+  const mtime = new Date('2025-12-01T10:00:00Z');
+  const row = () => store.db.prepare("SELECT source_date,date_basis,first_seen,captured_at FROM sources WHERE id='obsidian:note.md'").get();
+  fs.writeFileSync(file, 'Note without a declared date.');
+  fs.utimesSync(file, mtime, mtime);
+  const archive = path.join(root, 'Obsidian-Syncing/AI-Memory/raw/chats');
+  fs.mkdirSync(archive, {recursive:true});
+  fs.writeFileSync(path.join(archive, 'chat.md'), 'An archived chat.');
+  assert.equal((await sync()).changed, 1);
+  assert.equal(row().source_date, mtime.toISOString());
+  const original = row();
+  store.db.exec('UPDATE sources SET source_date=NULL');
+  assert.equal((await sync()).unchanged, 1);
+  assert.deepEqual(row(), original);
+  assert.equal(store.stats().new_sources_30d, 1);
+  fs.writeFileSync(file, '---\ndate: 2020-01-03\n---\nEdited note with a historical date.');
+  assert.equal((await sync()).changed, 1);
+  assert.equal(row().date_basis, 'declared-date');
+  assert.equal(row().first_seen, original.first_seen);
+  assert.equal(store.stats().sources, 1);
+  store.db.exec("UPDATE sources SET first_seen=strftime('%Y-%m-%dT%H:%M:%fZ','now','-31 days')");
+  assert.equal(store.stats().new_sources_30d, 0);
+});

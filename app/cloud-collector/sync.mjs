@@ -75,6 +75,11 @@ export async function syncAccount({provider,get,ingest,known=[],checkpoint={},sa
    if(!await isEnabled())break;
    if(item.project)raw._secondbrain_project_name=item.project;
    const receipt=await ingest(raw);
+   if(receipt.results?.length===1 && receipt.results[0].skipped==='dot-history-conflict'){
+    errors.push({scope:'dots',error:'dot-history-conflict'});
+    cp.unavailable[id]={updated:item.updated,retryAfter:Date.now()+missingChatRetryMs};
+    delete cp.progress[id];cp.pending.splice(candidateIndex,1);save(cp);continue;
+   }
    const forgotten=receipt.results?.length===1&&receipt.results[0].skipped==='forgotten-record';
    if(!forgotten&&(receipt.pending||receipt.imported!==1))throw Error('No complete canonical receipt');
    if(!forgotten){changed+=receipt.changed||0;captured++;}

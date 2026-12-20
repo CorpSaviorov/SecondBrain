@@ -1,5 +1,12 @@
 # Что нового
 
+## Unreleased
+
+- Experimental Dots snapshot and incremental text import with stable message IDs, replay protection and a read-only preview. Requires a separate authorized way to obtain messages.
+- Local Antigravity transcript collection and memory-first MCP configuration.
+- Improved Obsidian note dates and last-30-days record statistics.
+- English-first documentation with Russian README retained.
+
 ## В разработке
 
 - Повторные вложения используют общий текст и повторно используют успешное извлечение из одинаковых файлов. Старые совпадающие тексты объединяются с сохранением привязок.

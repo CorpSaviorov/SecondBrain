@@ -91,8 +91,23 @@ export class BrainStore{
   if(!sourceDate){sourceDate=messages.map(m=>m.time).filter(d=>dateMillis(d)!==null).sort((a,b)=>dateMillis(b)-dateMillis(a))[0]||null;dateBasis='message';}
   if(sourceDate&&dateMillis(sourceDate)===null)sourceDate=null;
   {
-   const previous=this.db.prepare('SELECT revision,source_date FROM sources WHERE id=?').get(id),changed=previous?.revision!==revision;
-   if(previous&&sourceDate&&previous.source_date&&dateMillis(sourceDate)<dateMillis(previous.source_date)){
+   const previous=this.db.prepare('SELECT revision,source_date,kind,metadata FROM sources WHERE id=?').get(id),changed=previous?.revision!==revision;
+   if(record.provider==='chatgpt' && previous?.kind!=='dot' && changed && transport!=='local-redaction' && transport!=='dot-local-snapshot'){
+    const dots=this.db.prepare("SELECT id,revision FROM sources WHERE provider='chatgpt' AND account=? AND kind='dot'").all(account);
+    if(dots.length){
+     const ids=new Set(messages.map(m=>m.id));
+     const read=this.db.prepare('SELECT messages FROM versions WHERE source_id=? AND revision=?');
+     if(dots.some(d=>JSON.parse(read.get(d.id,d.revision).messages).some(m=>ids.has(m.id))))
+      return {id,changed:false,new_source:false,skipped:'dot-history-conflict'};
+    }
+   }
+   if(record.provider==='chatgpt' && previous?.kind==='dot' && transport!=='dot-local-snapshot' && transport!=='local-redaction'){
+    const saved=JSON.parse(this.db.prepare('SELECT messages FROM versions WHERE source_id=? AND revision=?').get(id,previous.revision).messages);
+    if(!saved.every((m,i)=>messages[i]?.id===m.id && messages[i].role===m.role && messages[i].text===m.text))
+     return {id,changed:false,new_source:false,skipped:'dot-history-conflict'};
+    record={...record,metadata:{...record.metadata,dot_name:JSON.parse(previous.metadata).dot_name}};
+   }
+   if(transport!=='direct-note-connector'&&previous&&sourceDate&&previous.source_date&&dateMillis(sourceDate)<dateMillis(previous.source_date)){
     this.db.prepare('INSERT OR IGNORE INTO versions VALUES(?,?,?,?,?,?)').run(id,revision,record.title,record.body,json(messages),now);
     if(rawBytes&&persistRaw)this.db.prepare('INSERT OR IGNORE INTO raw_captures VALUES(?,?,?,?)').run(rawHash,rawBytes,'application/json',now);
     this.db.prepare('INSERT OR IGNORE INTO capture_receipts VALUES(?,?,?,?,?)').run(id,revision,rawHash,transport,now);
@@ -101,7 +116,7 @@ export class BrainStore{
    this.db.prepare(`INSERT INTO sources VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
     kind=excluded.kind,title=excluded.title,revision=excluded.revision,source_date=excluded.source_date,date_basis=excluded.date_basis,
     captured_at=excluded.captured_at,source_path=coalesce(excluded.source_path,sources.source_path),metadata=excluded.metadata,coverage=excluded.coverage,length=excluded.length`).run(
-     id,record.provider,record.external_id,account,kind,record.title,revision,sourceDate,dateBasis,now,now,record.source_path||null,json(record.metadata||{}),json(record.coverage||{}),words(record.body).length);
+      id,record.provider,record.external_id,account,previous?.kind==='dot'?'dot':kind,record.title,revision,sourceDate,dateBasis,now,now,record.source_path||null,json(record.metadata||{}),json(record.coverage||{}),words(record.body).length);
    this.db.prepare('INSERT OR IGNORE INTO versions VALUES(?,?,?,?,?,?)').run(id,revision,record.title,record.body,json(messages),now);
    if(rawBytes&&persistRaw)this.db.prepare('INSERT OR IGNORE INTO raw_captures VALUES(?,?,?,?)').run(rawHash,rawBytes,'application/json',now);
    this.db.prepare('INSERT OR IGNORE INTO capture_receipts VALUES(?,?,?,?,?)').run(id,revision,rawHash,transport,now);
@@ -203,7 +218,7 @@ export class BrainStore{
   const results=[...hits.values()].sort((a,b)=>(ranking==='recent'?(dateMillis(b.source_date)??-Infinity)-(dateMillis(a.source_date)??-Infinity):0)||b.score-a.score||a.id.localeCompare(b.id));
   const start=Math.max(0,Number(offset)||0);return {query,results:results.slice(start,start+Math.max(1,Math.min(100,limit))),total:results.length,search_mode:'indexed-bm25-all-terms',morphology:'russian-snowball-v1',ranking,model_calls:0};
  }
- brief(d){return {id:d.id,provider:d.provider,account:d.account,kind:d.kind,title:d.title,revision:d.revision,source_date:d.source_date,captured_at:d.captured_at,source_path:d.source_path,
+ brief(d){return {id:d.id,provider:d.provider,account:d.account,kind:d.kind,...(d.kind==='dot' && d.metadata?{dot_name:JSON.parse(d.metadata).dot_name}:{}),title:d.title,revision:d.revision,source_date:d.source_date,captured_at:d.captured_at,source_path:d.source_path,
   cards:this.db.prepare('SELECT count(*) n FROM cards WHERE source_id=? AND revision=?').get(d.id,d.revision).n};}
  detail(id,{offset=0,limit=20000}={}){
   const d=this.db.prepare('SELECT * FROM sources WHERE id=?').get(id);if(!d)return null;
@@ -218,7 +233,8 @@ export class BrainStore{
  list({provider='',limit=100,offset=0,since}={}){const policy=rankingOptions({since:since||undefined}),rows=this.db.prepare('SELECT * FROM sources WHERE (?=\'\' OR provider=?) ORDER BY source_date DESC,title').all(provider,provider).filter(d=>policy.sinceMs===null||(dateMillis(d.source_date)??-Infinity)>=policy.sinceMs),start=Math.max(0,Number(offset)||0);return rows.slice(start,start+Math.min(100,Math.max(1,Number(limit)||100))).map(d=>this.brief(d));}
  state(id,status,payload){this.db.prepare('INSERT INTO connector_state VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,updated_at=excluded.updated_at,payload=excluded.payload').run(id,status,stamp(),json(payload));}
  stats(){return {app:'secondbrain-local-v1',sources:this.db.prepare('SELECT count(*) n FROM sources').get().n,versions:this.db.prepare('SELECT count(*) n FROM versions').get().n,
-  providers:this.db.prepare('SELECT provider,count(*) count FROM sources GROUP BY provider ORDER BY count DESC').all(),
+  new_sources_30d:this.db.prepare("SELECT count(*) n FROM sources WHERE julianday(first_seen) BETWEEN julianday('now','-30 days') AND julianday('now')").get().n,
+ providers:this.db.prepare('SELECT provider,count(*) count FROM sources GROUP BY provider ORDER BY count DESC').all(),
   mail_accounts:this.db.prepare("SELECT account,count(*) count FROM sources WHERE provider='email' GROUP BY account ORDER BY count DESC").all(),
   reviewed_sources:this.db.prepare('SELECT count(DISTINCT c.source_id) n FROM cards c JOIN sources s ON s.id=c.source_id AND s.revision=c.revision').get().n,
   cards:this.db.prepare('SELECT count(*) n FROM cards c JOIN sources s ON s.id=c.source_id AND s.revision=c.revision').get().n,

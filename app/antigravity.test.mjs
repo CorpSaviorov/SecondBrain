@@ -1,0 +1,34 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {BrainStore} from './store.mjs';
+import {ConnectorRegistry} from './connectors/registry.mjs';
+
+test('Antigravity imports only visible turns, then updates the same session',async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'antigravity-history-'));
+  const store=new BrainStore(':memory:');
+  t.after(()=>{store.close();fs.rmSync(root,{recursive:true,force:true});});
+  const registry=new ConnectorRegistry(store);
+  registry.configure('antigravity',{enabled:true,config:{roots:[root],quiet_seconds:0}});
+  const session='a175c33b-9873-4177-87bd-796eb45cd023';
+  const logs=path.join(root,'brain',session,'.system_generated','logs');
+  fs.mkdirSync(logs,{recursive:true});
+  const file=path.join(logs,'transcript_full.jsonl');
+  const user={source:'USER_EXPLICIT',type:'USER_INPUT',status:'DONE',step_index:0,created_at:'2026-01-02T00:00:00Z',content:'<USER_REQUEST>Question</USER_REQUEST><ADDITIONAL_METADATA>metadata sentinel</ADDITIONAL_METADATA>'};
+  const answer={source:'MODEL',type:'PLANNER_RESPONSE',status:'DONE',step_index:1,created_at:'2026-01-02T00:00:01Z',content:'Answer',thinking:'internal sentinel'};
+  fs.writeFileSync(file,JSON.stringify(user)+'\n');
+  assert.equal((await registry.collect('antigravity')).changed,1);
+  assert.equal((await registry.collect('antigravity')).sources,0);
+  fs.appendFileSync(file,JSON.stringify(answer)+'\n');
+  const result=await registry.collect('antigravity');
+  assert.deepEqual(result.errors,[]);
+  assert.equal(result.changed,1);
+  assert.equal(store.stats().sources,1);
+  const record=store.detail('antigravity:'+session);
+  assert.equal(record.message_count,2);
+  assert.match(record.body,/Question/);
+  assert.match(record.body,/Answer/);
+  assert.doesNotMatch(record.body,/sentinel/);
+});

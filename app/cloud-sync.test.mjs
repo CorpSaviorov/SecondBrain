@@ -109,3 +109,16 @@ test('history pass reads up to five pages per run and is not restarted within a 
  calls.length=0;const r2=await syncAccount({provider:'chatgpt',get,ingest:async()=>({imported:1}),known,checkpoint:cp});
  assert.deepEqual(calls.filter(isMain).map(p=>new URL(p,'http://x').searchParams.get('offset')),['0']);assert.equal(cp.offsets.main,0);assert.equal(r2.catalog_scan_complete,true);
 });
+test('a conflicting Dot does not block the next ChatGPT conversation',async()=>{
+ const f=fixture(),other='22345678-1234-1234-1234-123456789abc';
+ const cp={pending:[{id:other,updated:'2026-11-15T12:00:00Z'}]};
+ const get=async p=>{
+  const r=await f.get(p);
+  if(p.includes(other))r.conversation_id=other;
+  return r;
+ };
+ const r=await syncAccount({provider:'chatgpt',get,checkpoint:cp,ingest:async raw=>raw.conversation_id===id?
+  {results:[{skipped:'dot-history-conflict'}],imported:0}:f.ingest(raw)});
+ assert.equal(r.errors[0].scope,'dots');assert.equal(r.remaining,0);assert.equal(r.captured,1);
+ assert.equal(f.saved[0].conversation_id,other);assert.ok(cp.unavailable[id]);
+});
