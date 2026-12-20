@@ -151,6 +151,8 @@ components:
 
 # Design System: Второй мозг
 
+English | [Русский](DESIGN.ru.md)
+
 > **Update 2026-11-21 — Liquid Glass themes.** The console now has two themes, «Графит» (default, dark) and
 > «Дневное стекло» (light), switched in «Оформление» (sidebar) or Settings and remembered in `localStorage` (`theme`,
 > next to `accent`). `public/glass.css`, loaded after `app.css`, re-points the tokens per theme and adds a translucent

@@ -1,5 +1,7 @@
 # SecondBrain: инструкция для нейросетей
 
+[English](AI_GUIDE.en.md) | Русский
+
 Как нейросеть должна пользоваться базой SecondBrain. Установка описана в [START_HERE.md](START_HERE.md).
 
 ---

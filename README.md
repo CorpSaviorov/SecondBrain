@@ -25,12 +25,12 @@ Use it for software projects, running a business, learning or simply managing se
 | --- | --- |
 | ChatGPT and Claude | Account connection through a dedicated browser; periodic collection |
 | Codex and Claude Code | Local session files |
-| Antigravity | Local text transcripts; [setup](docs/ANTIGRAVITY.md) |
+| Antigravity | Local text transcripts; [setup](docs/ANTIGRAVITY.en.md) |
 | ChatGPT Dots | Experimental local snapshot or incremental text import; [setup](docs/DOTS.en.md) |
 | Obsidian / Markdown | Read-only import from a selected notes folder |
 | Gmail and Yandex Mail | Read-only IMAP collection |
 | Documents and attachments | Common text formats; optional local OCR and speech recognition |
-| Telegram | Optional user-configured bot; [setup](docs/TELEGRAM.md) |
+| Telegram | Optional user-configured bot; [setup](docs/TELEGRAM.en.md) |
 
 Dots support requires an authorized way to obtain original messages with stable IDs. The importer is implemented and tested; automatic retrieval from the Dots service is not built in. Attachments and alternative branches are not included in the Dots text adapter.
 
@@ -65,7 +65,7 @@ npm start
 
 Open [http://127.0.0.1:8877](http://127.0.0.1:8877) to see the dashboard and connect your sources. The demo check uses fictional data in a temporary database.
 
-Use Claude Code, Codex or another agent with local file access to help with installation. See the [detailed setup guide (Russian)](START_HERE.md) for all components and verification steps.
+Use Claude Code, Codex or another agent with local file access to help with installation. See the [detailed setup guide](START_HERE.en.md) for all components and verification steps.
 
 ### Connect your AI assistant
 
@@ -76,7 +76,7 @@ claude mcp add --transport http --scope user secondbrain http://127.0.0.1:8877/m
 codex mcp add secondbrain --url http://127.0.0.1:8877/mcp
 ```
 
-Other MCP clients can use the same local endpoint. For web-based ChatGPT and Claude, the optional gateway supports OAuth and owner-approved, read-only access. Read the [remote access guide](docs/REMOTE.md) before enabling it. Connector availability depends on the client and subscription.
+Other MCP clients can use the same local endpoint. For web-based ChatGPT and Claude, the optional gateway supports OAuth and owner-approved, read-only access. Read the [remote access guide](docs/REMOTE.en.md) before enabling it. Connector availability depends on the client and subscription.
 
 A useful assistant instruction:
 
@@ -89,7 +89,11 @@ A useful assistant instruction:
 - Collection and search work without a paid LLM API key. Optional automatic cards need a separately configured model API and may transmit relevant record content to that provider. Review the settings before enabling it.
 - Remote MCP access sends retrieved context to the connected AI client. Only enable remote access if you need it and trust the client.
 - Search and extraction are imperfect. Check the original source for important decisions. Dots imports require a trusted message producer and cannot independently prove that every message was supplied.
-- The desktop UI and some detailed documentation are currently in Russian. English documentation and localization can be improved through contributions.
+- The desktop UI is currently in Russian. Setup and documentation are available in English and Russian; UI localization is welcome through contributions.
+
+## Documentation
+
+[English / Русский documentation index](docs/README.md)
 
 ## Contribute
 
@@ -98,7 +102,7 @@ Issues, bug reports and pull requests are welcome. Use the fictional data in dem
 - [Report an issue or suggest an integration](https://github.com/CorpSaviorov/SecondBrain/issues)
 - [Browse the source](app/)
 - [Russian README](README.ru.md)
-- [Architecture (Russian)](docs/ARCHITECTURE.md)
+- [Architecture](docs/ARCHITECTURE.en.md)
 
 If keeping your AI memory independent of a single provider matters to you, consider starring the project.
 

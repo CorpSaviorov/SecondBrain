@@ -1,5 +1,7 @@
 # SecondBrain — вторая память для ваших нейросетей
 
+[English README](README.md) · [Документация / Documentation](docs/README.md)
+
 [English](README.md) | Русский
 
 Локальное приложение, которое само собирает в одну базу на вашем компьютере:

@@ -1,5 +1,7 @@
 # Что нового
 
+[English](CHANGELOG.en.md) | Русский
+
 ## Unreleased
 
 - Experimental Dots snapshot and incremental text import with stable message IDs, replay protection and a read-only preview. Requires a separate authorized way to obtain messages.
