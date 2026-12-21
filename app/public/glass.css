@@ -152,7 +152,7 @@ body.record-open main{margin-right:calc(min(460px,40vw) + 12px)}
 .segmented:not(.has-thumb) button.active{background:var(--active-bg);box-shadow:var(--active-shadow)}
 .seg-thumb{position:absolute;z-index:0;top:0;left:0;width:var(--tw,0);height:var(--th,0);translate:var(--tx,0) var(--ty,0);border-radius:999px;background:var(--active-bg);box-shadow:var(--active-shadow);transition:translate 420ms var(--ease-glide),width 420ms var(--ease-glide),background-color .3s ease}
 .seg-thumb[data-placing]{transition:none}
-#project-filter,#graph-limit,#ranking{border-radius:999px}
+#project-filter,#graph-limit,#ranking,#search-mode{border-radius:999px}
 .filter-chip{border-radius:999px}
 
 /* Reading surfaces: opaque, larger radii, no lift on hover */

@@ -46,8 +46,31 @@ function activeFilters(){const list=[];if(provider)list.push(['provider','Ист
 function renderActiveFilters(){const list=activeFilters(),box=$('#active-filters');box.innerHTML=list.length?list.map(([k,l])=>`<button type="button" class="filter-chip" data-clear="${k}" aria-label="Убрать фильтр ${esc(l)}">${esc(l)}<span aria-hidden="true">×</span></button>`).join('')+'<button type="button" class="link" data-clear="all">Сбросить все</button>':'';
  for(const b of box.querySelectorAll('[data-clear]'))b.onclick=async()=>{const k=b.dataset.clear;if(k==='all')clearFilters();else{if(k==='provider')provider='';if(k==='project')project='';if(k==='period'){period=0;$$('[data-period]').forEach(x=>x.classList.toggle('active',x.dataset.period==='0'));}if(k==='reviewed')$('#reviewed-only').checked=false;if(k==='pinned')$('#pinned-only').checked=false;if(k==='service')$('#service-only').checked=false;renderGlobal();}await loadRecords();};}
 async function loadRecords(append=false){const box=$('#records'),mine=request+1;if(!append){if(!box.querySelector('.record'))box.innerHTML=LIST_SKELETON;box.classList.add('is-loading');}try{await loadRecordsNow(append);}finally{if(request===mine)box.classList.remove('is-loading');}}
-async function loadRecordsNow(append=false){const token=++request;renderActiveFilters();if(!append)offset=0;const data=await api('/api/records?'+new URLSearchParams({...filters(),q:query,offset,limit:30,ranking:$('#ranking').value,reviewed:$('#reviewed-only').checked,pinned:$('#pinned-only').checked,...($('#service-only').checked?{service:'only'}:{})}));if(token!==request)return;next=data.next_offset;$('#results-title').textContent=query?`${fmt(data.total)} ${plural(data.total,'результат','результата','результатов')} по «${query}»`:`${fmt(data.total)} ${plural(data.total,'запись','записи','записей')}`;if(append)$('#records').insertAdjacentHTML('beforeend',data.results.map(recordHTML).join(''));else $('#records').innerHTML=data.results.map(recordHTML).join('')||'<div class="empty">Ничего не найдено. Попробуйте другое слово или измените фильтры.</div>';
- if(!append&&!data.total&&query&&activeFilters().length){api('/api/records?'+new URLSearchParams({q:query,limit:1})).then(all=>{if(token!==request||!all.total)return;const e=$('#records .empty');if(e){e.innerHTML=`С фильтрами ничего нет, а по всей базе найдено ${fmt(all.total)}. <button type="button" class="btn" data-search-all>Искать везде</button>`;e.querySelector('[data-search-all]').onclick=async()=>{clearFilters();await loadRecords();};}}).catch(()=>{});}$('#more-records').hidden=next===null;$$('[data-record]').forEach(b=>b.onclick=()=>openRecord(b.dataset.record));}
+async function loadRecordsNow(append=false){
+ const token=++request,mode=$('#search-mode').value;
+ renderActiveFilters();
+ if(!append)offset=0;
+ $('#search-hint').hidden=!query||mode!=='question';
+ const tooLong=mode==='strict'&&query.split(' || ').some(part=>part.length>200);
+ const invalid=query&&(query.length<2||query.length>512||tooLong||!/[\p{L}\p{N}]/u.test(query));
+ const data=invalid?{total:0,results:[],next_offset:null}:await api('/api/records?'+new URLSearchParams({
+  ...filters(),q:query,mode,offset,limit:30,ranking:$('#ranking').value,reviewed:$('#reviewed-only').checked,
+  pinned:$('#pinned-only').checked,...($('#service-only').checked?{service:'only'}:{})
+ }));
+ if(token!==request)return;
+ next=data.next_offset;
+ $('#results-title').textContent=query?`${fmt(data.total)} ${plural(data.total,'результат','результата','результатов')} по «${query}»`:`${fmt(data.total)} ${plural(data.total,'запись','записи','записей')}`;
+ const html=data.results.map(recordHTML).join('');
+ if(append)$('#records').insertAdjacentHTML('beforeend',html);
+ else if(html)$('#records').innerHTML=html;
+ else{
+  const message=query.length>512?'Сократите запрос до 512 символов.':tooLong?'Для поиска по всем словам сократите запрос до 200 символов.':
+   invalid?'Введите слово или число длиной от двух символов.':'Ничего не найдено. Попробуйте другое слово или измените фильтры.';
+  const retry=mode==='strict'&&query.length<=512&&(!invalid||tooLong)&&query.trim().includes(' ');
+  $('#records').innerHTML='<div class="empty">'+message+(retry?' <button class="btn" type="button" data-question>Искать по вопросу</button>':'')+'</div>';
+  if(retry)$('#records [data-question]').onclick=()=>{$('#search-mode').value='question';loadRecords().catch(e=>toast(e.message));};
+ }
+ if(!invalid&&!append&&!data.total&&query&&activeFilters().length){api('/api/records?'+new URLSearchParams({q:query,mode,limit:1})).then(all=>{if(token!==request||!all.total)return;const e=$('#records .empty');if(e){e.innerHTML=`С фильтрами ничего нет, а по всей базе найдено ${fmt(all.total)}. <button type="button" class="btn" data-search-all>Искать везде</button>`;e.querySelector('[data-search-all]').onclick=async()=>{clearFilters();await loadRecords();};}}).catch(()=>{});}$('#more-records').hidden=next===null;$$('[data-record]').forEach(b=>b.onclick=()=>openRecord(b.dataset.record));}
 const plural=(n,one,few,many)=>{const a=Math.abs(n)%100,b=a%10;return a>10&&a<20?many:b>1&&b<5?few:b===1?one:many;};
 // Automatic projects (2026-11-27): what Luna placed, what waits, and «Разметить сейчас»; refreshed while it runs.
 let autoPoll=null;
@@ -225,8 +248,8 @@ $('#clear-provider').onclick=async()=>{provider='';renderGlobal();await show(vie
 $$('[data-period]').forEach(b=>b.onclick=async()=>{period=Number(b.dataset.period);$$('[data-period]').forEach(x=>x.classList.toggle('active',x===b));segThumbs();await show(['records','graph'].includes(view)?view:'graph');});
 $('#project-filter').onchange=async()=>{project=$('#project-filter').value;await show(view);};
 function clearFilters(){provider='';project='';period=0;$$('[data-period]').forEach(x=>x.classList.toggle('active',x.dataset.period==='0'));$('#reviewed-only').checked=false;$('#pinned-only').checked=false;$('#service-only').checked=false;renderGlobal();}
-$('#search-form').onsubmit=async e=>{e.preventDefault();clearFilters();query=$('#search').value.trim();await show('records');};$('#search').oninput=()=>{clearTimeout(searchTimer);query=$('#search').value.trim();if(view==='records')searchTimer=setTimeout(()=>loadRecords().catch(e=>toast(e.message)),250);};
-$('#ranking').onchange=$('#reviewed-only').onchange=$('#pinned-only').onchange=$('#service-only').onchange=()=>loadRecords().catch(e=>toast(e.message));$('#more-records').onclick=()=>{offset=next;loadRecords(true).catch(e=>toast(e.message));};
+$('#search-form').onsubmit=async e=>{e.preventDefault();clearTimeout(searchTimer);clearFilters();query=$('#search').value.trim();await show('records');};$('#search').oninput=()=>{clearTimeout(searchTimer);query=$('#search').value.trim();if(view==='records')searchTimer=setTimeout(()=>loadRecords().catch(e=>toast(e.message)),250);};
+$('#search-mode').onchange=$('#ranking').onchange=$('#reviewed-only').onchange=$('#pinned-only').onchange=$('#service-only').onchange=()=>loadRecords().catch(e=>toast(e.message));$('#more-records').onclick=()=>{offset=next;loadRecords(true).catch(e=>toast(e.message));};
 $('#graph-search-form').onsubmit=async e=>{e.preventDefault();const q=$('#graph-find').value.trim();if(!q){graph.setMatches(null);return;}const r=await api('/api/records?'+new URLSearchParams({...filters(),q,limit:100}));graph.setMatches(new Set(r.results.map(r=>r.id)));$('#graph-find-result').textContent=r.total?fmt(r.total)+' совпадений':'Совпадений нет';};
 $('#graph-find').oninput=()=>{if(!$('#graph-find').value){graph?.setMatches(null);$('#graph-find-result').textContent='';}};
 $('#graph-limit').onchange=()=>loadGraph().catch(e=>toast(e.message));$('#graph-size').oninput=()=>{if(graph){graph.pointSize=Number($('#graph-size').value);graph.tick=0;}};$('#network-labels').onchange=()=>{if(graph)graph.labels=$('#network-labels').checked;};$('#network-groups').onchange=()=>{if(graph)graph.groups=$('#network-groups').checked;};

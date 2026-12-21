@@ -34,6 +34,16 @@ test('direct capture → SQLite → BM25 → bounded MCP; repeats do not duplica
    db.prepare('INSERT INTO cards VALUES(?,?,?,?,?,?)').run('chatgpt:fixture',rev,'full',JSON.stringify({title:'Рефакторинг TypeScript',summary:'Обсуждение рефакторинга',items:[{kind:'user_goal',text:'Пользователь хочет провести рефакторинг TypeScript-кода',evidence:[{role:'user',quote:'Вопрос о рефакторинге TypeScript.',time:'2026-11-15T10:00:00Z'}]},{kind:'user_request',text:'Посмотреть сборку проекта',evidence:[]}]}),new Date().toISOString(),'x');db.close(); }
   const sr=JSON.parse((await(await mpost({jsonrpc:'2.0',id:11,method:'tools/call',params:{name:'brain_search',arguments:{query:'рефакторинг TypeScript'}}})).json()).result.content[0].text);
   assert.equal(sr.results[0].atoms.length,1);assert.match(sr.results[0].atoms[0].text,/рефакторинг/);assert.equal(sr.results[0].atoms[0].date,'2026-11-15');assert.equal(sr.results[0].rank_factors,undefined);assert.equal(sr.results[0].summary,'Обсуждение рефакторинга');
+  assert.equal(sr.results[0].atoms[0].role,'user');
+  assert.deepEqual(tl.result.tools.find(t=>t.name==='brain_search').inputSchema.properties.mode.enum,['strict','question']);
+  const query='Когда мы обсуждали рефакторинг TypeScript?';
+  const searchMcp=async mode=>JSON.parse((await(await mpost({jsonrpc:'2.0',id:12,method:'tools/call',params:{name:'brain_search',arguments:{query,mode}}})).json()).result.content[0].text);
+  assert.equal((await searchMcp('strict')).total,0);
+  assert.equal((await searchMcp('question')).results[0].id,'chatgpt:fixture');
+  const rest=await(await fetch(url+'/api/search?mode=question&q='+encodeURIComponent(query))).json();
+  assert.equal(rest.search_mode,'indexed-bm25-question');
+  assert.equal(rest.evidence_status,'candidates_only');
+  assert.equal(rest.results[0].id,'chatgpt:fixture');
   const port=new URL(url).port,raw=(path,headers,method='GET',body)=>new Promise((ok,bad)=>{const r=http.request({host:'127.0.0.1',port,path,method,headers},res=>{res.resume();res.on('end',()=>ok(res));});r.on('error',bad);if(body)r.write(body);r.end();});
   assert.equal((await raw('/api/stats',{Host:'evil.example'})).statusCode,403);
   assert.equal((await raw('/api/processing/run',{Origin:'https://evil.example','Content-Type':'text/plain'},'POST','{}')).statusCode,403);

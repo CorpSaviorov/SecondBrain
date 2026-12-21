@@ -35,7 +35,11 @@ Call once for the map of the database: source totals, date range, projects, comm
 
 ### brain_search
 
-Search with two to four significant words rather than a full long question. Try Russian/Latin names and synonyms. Use up to three alternatives separated by " || ". The default is three results; limit may be 1–8. Optional provider, since and ranking (balanced, recent, relevance) narrow or reorder results. Recent is useful for current status; do not treat an old record as today's state. Results may include summaries and relevant verified atoms (exact supporting evidence). Search also indexes attachment text.
+Use two to four keywords in the default strict mode. Each alternative can contain up to 200 characters. For full questions, try `{"query":"Which database did we choose for Atlas?","mode":"question","limit":5}`. Question mode and gateway requests accept up to 512 characters. In the Records view select «По вопросу» to switch from «Все слова».
+
+Question mode allows partial matches. Double-quoted phrases are required. The search runs locally without a model. When `evidence_status` is `candidates_only`, verify the requested detail in the original. Check who spoke via the quote's role when available. Pay attention to negations and missing facts. Say when evidence is insufficient.
+
+Try Russian and Latin names and synonyms. Use up to three alternatives separated by " || ". The default is three results. The limit may be 1–8. Optional provider, since and ranking (balanced, recent, relevance) narrow or reorder results. Check dates before treating a record as current. Results may include summaries and relevant card items. Search also indexes attachment text.
 
 ### brain_get_record
 
