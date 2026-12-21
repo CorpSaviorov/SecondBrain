@@ -1,4 +1,5 @@
 import path from 'node:path';
+import {semanticContext} from './lib/semantic-index.mjs';
 import {projectGroup} from './project-groups.mjs';
 import {dateMillis} from './lib/ranking.mjs';
 import {serviceCategory,CATEGORY_NAMES} from './lib/mail-filter.mjs';
@@ -52,7 +53,7 @@ export class RecordViews{
  }
  records(options={}){
   const svcMode=options.service==='only'?'only':options.q?'include':'exclude',docs=this.filtered({...options,service:svcMode}),allowed=new Map(docs.map(d=>[d.id,d])),offset=Math.max(0,number(options.offset,0)),limit=Math.max(1,Math.min(100,number(options.limit,30)));
-  let rows;if(options.q){const result=this.store.search(options.q,{mode:options.mode,provider:options.provider||'',ranking:options.ranking||'balanced',limit,offset,since:options.since||undefined,allowed_ids:new Set(allowed.keys()),service:svcMode==='only'?'only':'include'});rows=result.results.map(r=>({...this.brief(allowed.get(r.id)),snippet:r.snippet,score:r.score,rank_factors:r.rank_factors,match_type:r.match_type,...(r.attachment?{attachment:r.attachment}:{})}));return {query:options.q,results:rows,total:result.total,next_offset:offset+limit<result.total?offset+limit:null,search_mode:result.search_mode,...(result.evidence_status?{evidence_status:result.evidence_status}:{}),model_calls:0};}
+  let rows;if(options.q){const result=this.store.search(options.q,{mode:options.mode,[semanticContext]:options[semanticContext],provider:options.provider||'',ranking:options.ranking||'balanced',limit,offset,since:options.since||undefined,allowed_ids:new Set(allowed.keys()),service:svcMode==='only'?'only':'include'});rows=result.results.map(r=>({...this.brief(allowed.get(r.id)),snippet:r.snippet,match_offset:r.match_offset,score:r.score,rank_factors:r.rank_factors,match_type:r.match_type,...(r.semantic?{semantic:r.semantic}:{}),...(r.attachment?{attachment:r.attachment}:{})}));return {query:options.q,results:rows,total:result.total,next_offset:offset+limit<result.total?offset+limit:null,search_mode:result.search_mode,...(result.semantic_status?{semantic_status:result.semantic_status,requested_mode:result.requested_mode,local_embeddings:result.local_embeddings}:{}),...(result.evidence_status?{evidence_status:result.evidence_status}:{}),model_calls:0};}
   // 2026-11-21: only the shown page is expanded (brief() for all ~1 600 records took ~0.33 s on every list open).
   rows=docs.slice(offset,offset+limit).map(d=>this.brief(d));
   return {query:'',results:rows,total:docs.length,next_offset:offset+limit<docs.length?offset+limit:null,search_mode:null,model_calls:0};

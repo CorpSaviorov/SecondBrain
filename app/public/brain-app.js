@@ -20,7 +20,8 @@ const mailName=account=>{const d=String(account||'').split('@')[1]?.toLowerCase(
 const label=(p,account)=>`<span class="source-label" style="--source:${colors[p]||'#8a919c'}"><i></i>${esc(p==='email'&&account?mailName(account):names[p]||p)}</span>`;
 const since=()=>period?new Date(Date.now()+10800000-period*86400000).toISOString().slice(0,10):'';
 function filters(){return {provider,since:since(),project};}
-async function refresh(){[stats,projects,processing]=await Promise.all([api('/api/stats'),api('/api/projects').then(r=>r.projects),api('/api/processing').catch(()=>null)]);names.email=stats.mail_accounts?.length===1?mailName(stats.mail_accounts[0].account):'Почта';renderGlobal();}
+async function refresh(){[stats,projects,processing]=await Promise.all([api('/api/stats'),api('/api/projects').then(r=>r.projects),api('/api/processing').catch(()=>null)]);for(const mode of ['semantic','hybrid'])$('#search-mode option[value="'+mode+'"]').hidden=!stats.semantic||stats.semantic.state==='disabled';
+ names.email=stats.mail_accounts?.length===1?mailName(stats.mail_accounts[0].account):'Почта';renderGlobal();}
 function renderGlobal(){
  $('#nav-count').textContent=fmt(stats.sources);renderSync();
  const providers=[{provider:'',count:stats.sources},...stats.providers];
@@ -41,7 +42,7 @@ async function loadGraph(){const key=JSON.stringify({...filters(),limit:$('#grap
  const sig=data.nodes.length+':'+data.edges.length+':'+data.nodes.reduce((a,n)=>a+(n.degree||0)*7+(n.cards||0),0);if(key!==graphKey||sig!==graphSig||!graph.nodes)graph.setData(data);graphKey=key;graphSig=sig;$('#graph-count').textContent=`${fmt(data.shown_sources)} записей · ${fmt(data.edges.length)} связей`;$('#network-note').textContent=`${fmt(data.hubs||0)} проектов-хабов · ${fmt(data.edge_kinds?.topic||0)} связей по смыслу · ${fmt(data.edge_kinds?.link||0)} ссылок · ${fmt(data.isolated_sources)} без связей`;}
 const cleanText=(s,cut=false)=>{let v=String(s||'').replace(/<!--[\s\S]*?(-->|$)/g,' ').replace(/```[a-z0-9_+-]*/gi,' ').replace(/^\s*-{3,}\s*$/gm,' ').replace(/\s-{3,}\s/g,' ').replace(/(^|\s)(ant|user|assistant|system|tool|developer)\s*·\s*/gi,' ');if(cut&&/^[a-zа-яё]/i.test(v.trim()))v='…'+v.trim().replace(/^\S*\s/,'');return cleanText0(v);};
 const cleanText0=s=>String(s||'').replace(/^#+\s*(user|assistant|ant|system|tool|developer)\s*·.*$/gim,'').replace(/Дата:\s*\d{4}-\d{2}-\d{2}T[\d:.]+Z?/g,'').replace(/^Дата:\s*\S+$/gim,'').replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi,'').replace(/\b[0-9a-f]{8}-[0-9a-f-]{3,}/gi,'').replace(/(\*\*|__|`+)/g,'').replace(/^\s*#+\s+/gm,'').replace(/\s+/g,' ').trim();
-function recordHTML(r){return `<button class="record result-card" data-record="${esc(r.id)}"><div class="record-head">${label(r.provider,r.account)}<span class="result-project">${esc(projectName(r.project?.label||''))}</span><time>${date(r.source_date)}</time></div><h3>${esc(niceTitle(r))}</h3>${(()=>{const att=r.match_type==='attachment',snip=att||query&&r.match_type==='content'||!r.summary,txt=cleanText(snip?r.snippet:r.summary,snip&&!att&&r.match_offset!==0);return txt?`<p>${esc(txt)}</p>`:'';})()}<div class="record-bottom">${r.cards?`<span class="has-card">${r.partial?'Карточка части':'Карточка'}</span>`:''}${r.atom_count?`<span>${fmt(r.atom_count)} атомов</span>`:''}${r.match_type==='source-card'?'<span>Совпадение в карточке</span>':''}${r.match_type==='attachment'?'<span class="has-attachment">Найдено во вложении</span>':''}${r.service?`<span class="service-badge" title="${esc(r.service.rule||'')}">Служебное · ${esc(r.service.label||'')}</span>`:''}${r.pinned?'<span>Избранное</span>':''}</div><div class="result-keywords">${(r.keywords||[]).slice(0,5).map(t=>`<span>${esc(t)}</span>`).join('')}</div></button>`;}
+function recordHTML(r){return `<button class="record result-card" data-record="${esc(r.id)}"><div class="record-head">${label(r.provider,r.account)}<span class="result-project">${esc(projectName(r.project?.label||''))}</span><time>${date(r.source_date)}</time></div><h3>${esc(niceTitle(r))}</h3>${(()=>{const att=r.match_type==='attachment',snip=att||query&&['content','semantic'].includes(r.match_type)||!r.summary,txt=cleanText(snip?r.snippet:r.summary,snip&&!att&&(r.match_type==='semantic'?r.semantic?.window==='tail':r.match_offset>100));return txt?`<p>${esc(txt)}</p>`:'';})()}<div class="record-bottom">${r.cards?`<span class="has-card">${r.partial?'Карточка части':'Карточка'}</span>`:''}${r.atom_count?`<span>${fmt(r.atom_count)} атомов</span>`:''}${r.match_type==='semantic'?'<span>Совпадение по смыслу</span>':''}${r.match_type==='source-card'?'<span>Совпадение в карточке</span>':''}${r.match_type==='attachment'?'<span class="has-attachment">Найдено во вложении</span>':''}${r.service?`<span class="service-badge" title="${esc(r.service.rule||'')}">Служебное · ${esc(r.service.label||'')}</span>`:''}${r.pinned?'<span>Избранное</span>':''}</div><div class="result-keywords">${(r.keywords||[]).slice(0,5).map(t=>`<span>${esc(t)}</span>`).join('')}</div></button>`;}
 function activeFilters(){const list=[];if(provider)list.push(['provider','Источник: '+(names[provider]||provider)]);if(project){const p=projects.find(x=>x.id===project);list.push(['project','Проект: '+(p?projectName(p.label):project)]);}if(period)list.push(['period','Период: '+period+' дней']);if($('#reviewed-only').checked)list.push(['reviewed','С карточкой']);if($('#pinned-only').checked)list.push(['pinned','Избранное']);if($('#service-only').checked)list.push(['service','Только служебные письма']);return list;}
 function renderActiveFilters(){const list=activeFilters(),box=$('#active-filters');box.innerHTML=list.length?list.map(([k,l])=>`<button type="button" class="filter-chip" data-clear="${k}" aria-label="Убрать фильтр ${esc(l)}">${esc(l)}<span aria-hidden="true">×</span></button>`).join('')+'<button type="button" class="link" data-clear="all">Сбросить все</button>':'';
  for(const b of box.querySelectorAll('[data-clear]'))b.onclick=async()=>{const k=b.dataset.clear;if(k==='all')clearFilters();else{if(k==='provider')provider='';if(k==='project')project='';if(k==='period'){period=0;$$('[data-period]').forEach(x=>x.classList.toggle('active',x.dataset.period==='0'));}if(k==='reviewed')$('#reviewed-only').checked=false;if(k==='pinned')$('#pinned-only').checked=false;if(k==='service')$('#service-only').checked=false;renderGlobal();}await loadRecords();};}
@@ -50,7 +51,6 @@ async function loadRecordsNow(append=false){
  const token=++request,mode=$('#search-mode').value;
  renderActiveFilters();
  if(!append)offset=0;
- $('#search-hint').hidden=!query||mode!=='question';
  const tooLong=mode==='strict'&&query.split(' || ').some(part=>part.length>200);
  const invalid=query&&(query.length<2||query.length>512||tooLong||!/[\p{L}\p{N}]/u.test(query));
  const data=invalid?{total:0,results:[],next_offset:null}:await api('/api/records?'+new URLSearchParams({
@@ -58,6 +58,16 @@ async function loadRecordsNow(append=false){
   pinned:$('#pinned-only').checked,...($('#service-only').checked?{service:'only'}:{})
  }));
  if(token!==request)return;
+ const hint=$('#search-hint');
+ hint.hidden=!query||mode==='strict'||Boolean(invalid);
+ const status={
+  empty:'Для поиска по смыслу пока нет записей. Выполнен поиск по вопросу.',
+  unavailable:'Модель недоступна. Выполнен поиск по вопросу.',
+  literal:'Для кавычек и альтернатив выполнен поиск по словам.',
+  building:data.search_mode==='indexed-bm25-question'?'Индекс строится. Выполнен поиск по вопросу.':'Индекс строится. Поиск по смыслу пока охватывает часть записей.',
+  ready:mode==='hybrid'?'Объединены результаты по словам и по смыслу.':'Показано до 20 близких по смыслу записей.'
+ };
+ hint.textContent=(status[data.semantic_status]||'Возможны частичные совпадения. Для точной фразы используйте двойные кавычки.')+' Проверьте ответ в источнике.';
  next=data.next_offset;
  $('#results-title').textContent=query?`${fmt(data.total)} ${plural(data.total,'результат','результата','результатов')} по «${query}»`:`${fmt(data.total)} ${plural(data.total,'запись','записи','записей')}`;
  const html=data.results.map(recordHTML).join('');

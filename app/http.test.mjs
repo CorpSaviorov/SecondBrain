@@ -4,11 +4,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {spawn} from 'node:child_process';
+import {spawn,execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+test('records UI entry module parses',()=>{
+ execFileSync(process.execPath,['--check',fileURLToPath(new URL('./public/brain-app.js',import.meta.url))],{windowsHide:true});
+});
 test('direct capture → SQLite → BM25 → bounded MCP; repeats do not duplicate',async()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'secondbrain-http-test-'));
- const child=spawn(process.execPath,[fileURLToPath(new URL('./server.mjs',import.meta.url))],{env:{...process.env,BRAIN_DB:path.join(dir,'test.sqlite'),BRAIN_PORT:'0'},windowsHide:true});
+ const child=spawn(process.execPath,[fileURLToPath(new URL('./server.mjs',import.meta.url))],{env:{...process.env,BRAIN_DB:path.join(dir,'test.sqlite'),BRAIN_PORT:'0',BRAIN_SEMANTIC_DIR:''},windowsHide:true});
  try{
   const url=await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('Server start timeout')),10000);child.stdout.on('data',b=>{const m=b.toString().match(/http:\/\/127\.0\.0\.1:\d+/);if(m){clearTimeout(timer);resolve(m[0]);}});child.on('error',reject);child.stderr.on('data',b=>reject(Error(b.toString())));});
   const post=async(p,v)=>{const r=await fetch(url+p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(v)});assert.equal(r.status,200);return r.json();};
@@ -35,10 +38,16 @@ test('direct capture → SQLite → BM25 → bounded MCP; repeats do not duplica
   const sr=JSON.parse((await(await mpost({jsonrpc:'2.0',id:11,method:'tools/call',params:{name:'brain_search',arguments:{query:'рефакторинг TypeScript'}}})).json()).result.content[0].text);
   assert.equal(sr.results[0].atoms.length,1);assert.match(sr.results[0].atoms[0].text,/рефакторинг/);assert.equal(sr.results[0].atoms[0].date,'2026-11-15');assert.equal(sr.results[0].rank_factors,undefined);assert.equal(sr.results[0].summary,'Обсуждение рефакторинга');
   assert.equal(sr.results[0].atoms[0].role,'user');
-  assert.deepEqual(tl.result.tools.find(t=>t.name==='brain_search').inputSchema.properties.mode.enum,['strict','question']);
+  assert.deepEqual(tl.result.tools.find(t=>t.name==='brain_search').inputSchema.properties.mode.enum,['strict','question','semantic','hybrid']);
   const query='Когда мы обсуждали рефакторинг TypeScript?';
   const searchMcp=async mode=>JSON.parse((await(await mpost({jsonrpc:'2.0',id:12,method:'tools/call',params:{name:'brain_search',arguments:{query,mode}}})).json()).result.content[0].text);
   assert.equal((await searchMcp('strict')).total,0);
+  for(const mode of ['semantic','hybrid']){
+   const fallback=await searchMcp(mode);
+   assert.equal(fallback.semantic_status,'unavailable');
+   assert.equal(fallback.search_mode,'indexed-bm25-question');
+   assert.equal(fallback.results[0].id,'chatgpt:fixture');
+  }
   const found=(await searchMcp('question')).results[0];
   assert.equal(found.id,'chatgpt:fixture');
   const excerpt=found.excerpts[0];

@@ -15,7 +15,7 @@ Use it for software projects, running a business, learning or simply managing se
 - **Keep context across AI tools.** Bring your past work into a new conversation without repeating your story.
 - **Remember decisions and their sources.** Ask why a choice was made, what you promised a client, or where you left off. Retrieve the original dated record.
 - **Collect automatically.** Supported connectors run in the background once configured. Use your normal tools as usual.
-- **Search without paying for inference.** Local SQLite and BM25 full-text retrieval work without an LLM API key. English and Russian are supported.
+- **Search without paying for inference.** Local SQLite and BM25 full-text retrieval work without an LLM API key. English and Russian are supported. Try [optional local semantic and hybrid search](docs/SEMANTIC.en.md) for cross-language queries.
 - **Own your archive.** The database, index and collected files are stored locally. Notes can be imported from Obsidian without mirroring the database back to it.
 - **Keep facts grounded.** Optional AI-generated memory cards connect summaries and extracted facts to evidence. Review original records when accuracy matters.
 

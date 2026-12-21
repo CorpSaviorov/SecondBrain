@@ -12,7 +12,7 @@ const here = path.dirname(fileURLToPath(import.meta.url)), app = path.resolve(he
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'secondbrain-gateway-test-')), home = path.join(tmp, 'home'); fs.mkdirSync(home);
 const APP = 8899, GW = 8897, ADMIN = 8896, origin = 'http://127.0.0.1:' + GW, CALLBACK = 'http://127.0.0.1:8790/callback';
 fs.writeFileSync(path.join(tmp, 'gateway.json'), JSON.stringify({origin, port: GW, adminPort: ADMIN, brain: 'http://127.0.0.1:' + APP}));
-const appEnv = {...process.env, USERPROFILE: home, HOME: home, BRAIN_DB: path.join(tmp, 'brain.sqlite'), BRAIN_PORT: String(APP), BRAIN_CARD_WORKER: 'off', BRAIN_OBSIDIAN_ROOT: path.join(demo, 'notes')};
+const appEnv = {...process.env, BRAIN_SEMANTIC_DIR: '', USERPROFILE: home, HOME: home, BRAIN_DB: path.join(tmp, 'brain.sqlite'), BRAIN_PORT: String(APP), BRAIN_CARD_WORKER: 'off', BRAIN_OBSIDIAN_ROOT: path.join(demo, 'notes')};
 const gwEnv = {...process.env, GATEWAY_CONFIG: path.join(tmp, 'gateway.json'), GATEWAY_PRIVATE: path.join(tmp, 'private')};
 const procs = [], sleep = ms => new Promise(r => setTimeout(r, ms));
 const start = (script, env, cwd) => { const p = spawn(process.execPath, [script], {cwd, env, stdio: ['ignore', 'pipe', 'pipe']}); p.log = ''; p.stdout.on('data', d => p.log += d); p.stderr.on('data', d => p.log += d); procs.push(p); return p; };
@@ -75,6 +75,11 @@ try {
   const found = await mcp({jsonrpc: '2.0', id: 3, method: 'tools/call', params: {name: 'brain_search', arguments: {query: 'ноутбук'}}}).then(r => r.json());
   const hits = JSON.parse(found.result?.content?.[0]?.text || '{}').results || [];
   check('MCP: поиск через шлюз находит запись', hits[0]?.title === 'Выбор ноутбука для работы', JSON.stringify(found).slice(0, 300));
+  for (const mode of ['hybrid', 'semantic']) {
+    const reply = await mcp({jsonrpc:'2.0', id:mode, method:'tools/call', params:{name:'brain_search', arguments:{mode, query:'ноутбук'}}}).then(r => r.json());
+    const result = JSON.parse(reply.result?.content?.[0]?.text || '{}');
+    check('MCP: ' + mode + ' без установленной модели', result.semantic_status === 'unavailable' && result.results?.[0]?.id === hits[0]?.id);
+  }
   const question = await mcp({jsonrpc: '2.0', id: 33, method: 'tools/call', params: {name: 'brain_search', arguments: {mode: 'question', query: 'Какой ноутбук мы выбрали для работы? ' + 'Подробности '.repeat(16)}}}).then(r => r.json());
   const answer = JSON.parse(question.result?.content?.[0]?.text || '{}');
   check('MCP: длинный вопрос через шлюз', answer.search_mode === 'indexed-bm25-question' && answer.results[0]?.id === hits[0]?.id);

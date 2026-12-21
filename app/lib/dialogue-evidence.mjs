@@ -35,13 +35,18 @@ export function dialogueEvidence(store,query,hits){
  const keys=new Set(variants.flatMap(q=>q.terms.map(searchTerm)).filter(isContentTerm));
  const read=store.db.prepare(`SELECT v.messages FROM versions v JOIN sources s ON s.id=v.source_id AND s.revision=v.revision
   WHERE s.id=? AND s.revision=? AND length(CAST(v.messages AS BLOB))<=2097152`);
- const docs=[],df=new Map();
+ const docs=[],df=new Map(),edges=new Map();
  let totalLength=0;
  for(const hit of hits){
   if(hit.kind==='note'||hit.kind==='email'||hit.attachment)continue;
   const row=read.get(hit.id,hit.revision);
   if(!row)continue;
   for(const turn of turns(JSON.parse(row.messages))){
+   if(hit.semantic&&(hit.semantic.window==='tail'||!edges.has(hit.id))){
+    const tail=hit.semantic.window==='tail';
+    const anchor=tail?Math.max(0,turn.content.length-160):0;
+    edges.set(hit.id,{...quote(turn,anchor),basis:'semantic_window'});
+   }
    const terms=new Map();
    let length=0;
    for(const match of turn.content.matchAll(/[\p{L}\p{N}]+/gu)){
@@ -93,5 +98,7 @@ export function dialogueEvidence(store,query,hits){
   const best=list.sort((a,b)=>b.score-a.score).slice(0,2);
   selected.set(id,best.map(({turn,anchor})=>quote(turn,anchor)));
  }
+ // A window match connects a source, not a particular claim. Label the contextual preview.
+ for(const [id,edge] of edges)if(!selected.has(id))selected.set(id,[edge]);
  return selected;
 }

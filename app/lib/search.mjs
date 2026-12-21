@@ -2,6 +2,7 @@ import path from 'node:path';
 import {words,searchTerm,normalizePhrase} from './lexical.mjs';
 import {rankingOptions,rankedScore,dateMillis} from './ranking.mjs';
 import {parseQuery} from './query.mjs';
+import {semanticContext,fuse,semanticText} from './semantic-index.mjs';
 
 // Common question words may contribute to BM25, but alone are not evidence of a match.
 const filler=new Set(words('а в во и или к ко как какой какая какие какую где когда почему что чем чём кто кого мы я ты он она они это этот у о об по на за с со от до для из ли был была было были есть мне мой наш вы не бы ней нём the a an of on at in to or with and for is are am was were be been being have had has i my we our you your me it this that what where when which who why how did does do can could would should please').map(searchTerm));
@@ -32,7 +33,7 @@ function locate(text,parsed,weights){
 function present(store,hit,readBody,readAsset){
  const {d,parsed,rank,score,svc,cardOnly,weights}=hit;
  const body=readBody.get(d.id,d.revision).body;
- const position=locate(body,parsed,weights);
+ const position=hit.semanticOnly?-1:locate(body,parsed,weights);
  const at=Math.max(0,position);
  const assetId=hit.assetId??(position<0?hit.fallbackAsset:null);
  const start=Math.max(0,at-100);
@@ -45,9 +46,15 @@ function present(store,hit,readBody,readAsset){
    snippet='Вложение «'+a.name+'»: '+a.text.slice(from,from+300);
   }
  }
- return {...store.brief(d),...(svc?{service:svc}:{}),score:rank.score,
+ if(hit.semantic&&!attachment&&(hit.semanticOnly||position<0)){
+  const row=store.db.prepare('SELECT messages FROM versions WHERE source_id=? AND revision=?').get(d.id,d.revision);
+  const text=semanticText({kind:d.kind,body,messages:row.messages});
+  snippet=hit.semantic.window==='tail'?text.slice(-360):text.slice(0,360);
+ }
+ return {...store.brief(d),...(svc?{service:svc}:{}),score:hit.fused??rank.score,
+  ...(hit.semantic?{semantic:{similarity:hit.semantic.similarity,window:hit.semantic.window}}:{}),
   rank_factors:{lexical:score,freshness:rank.freshness_factor,usefulness:rank.usefulness_factor},
-  match_type:hit.assetId?'attachment':cardOnly?'source-card':'content',
+  match_type:hit.semanticOnly?'semantic':hit.assetId?'attachment':cardOnly?'source-card':'content',
   snippet,...(attachment?{attachment}:{}),match_offset:at};
 }
 
@@ -65,11 +72,11 @@ function scope(db,{provider,folder,allowed_ids},sinceMs){
    active.set(d.id,d);sum+=d.length;
   }
   count=active.size;average=sum/(count||1)||1;
-  return {active,count,average,allowed:id=>active.has(id)};
+  return {active,count,average,allowed:id=>active.has(id),inScope:id=>active.has(id)};
  }
  ({count,average}=db.prepare('SELECT count(*) count,coalesce(avg(length),1) average FROM sources').get());
  const ids=new Set();
- return {active,count,average:average||1,allowed:id=>{ids.add(id);return true;},load(){
+ return {active,count,average:average||1,inScope:()=>true,allowed:id=>{ids.add(id);return true;},load(){
   if(!ids.size)return;
   // A full table scan is cheaper than thousands of individual primary-key probes.
   const dense=ids.size>count/2;
@@ -88,7 +95,11 @@ export function search(store,query,options={}){
  const db=store.db,now=Date.now(),hits=new Map();
  const scopeInfo=scope(db,options,sinceMs);
  const {active,average,count,allowed}=scopeInfo;
- const allTerms=unique(variants.flatMap(p=>p.terms.flatMap(t=>[t,searchTerm(t)])));
+ const context=options[semanticContext];
+ const dense=context?.index?.matches(context.vector,scopeInfo.inScope,service,context.requested);
+ if(dense)for(const item of dense)allowed(item.id);
+ const lexical=dense&&context.requested==='semantic'?[]:variants;
+ const allTerms=unique(lexical.flatMap(p=>p.terms.flatMap(t=>[t,searchTerm(t)])));
  const readTerms=db.prepare('SELECT source_id,tf FROM terms WHERE term=?');
  const readCards=db.prepare('SELECT source_id,revision,tf FROM card_terms WHERE term=?');
  const readAssets=db.prepare('SELECT t.source_id,t.asset_id,t.tf,a.state,a.mime FROM asset_terms t JOIN assets a ON a.id=t.asset_id AND a.source_id=t.source_id WHERE t.term=?');
@@ -105,7 +116,7 @@ export function search(store,query,options={}){
  const serviceOf=db.prepare('SELECT category,rule FROM mail_categories WHERE source_id=?');
  const assess=db.prepare('SELECT score FROM assessments WHERE source_id=? AND revision=?');
  const hasAssessments=ranking!=='relevance'&&db.prepare('SELECT 1 FROM assessments LIMIT 1').get();
- for(const parsed of variants){
+ for(const parsed of lexical){
   const keys=indexKeys(parsed),quoted=parsed.phrases.length>0;
   const containsPhrases=fields=>parsed.phrases.every(p=>fields.some(f=>(' '+f+' ').includes(' '+p+' ')));
   const effective=new Map(),attachments=new Map(),idf=new Map();
@@ -185,13 +196,35 @@ export function search(store,query,options={}){
    }
   }
  }
- const sorted=[...hits.values()].sort((a,b)=>b.time-a.time||b.rank.score-a.rank.score||a.d.id.localeCompare(b.d.id));
+ const compare=(a,b)=>b.time-a.time||b.rank.score-a.rank.score||a.d.id.localeCompare(b.d.id);
+ const sorted=[...hits.values()].sort(compare);
+ if(dense){
+  const scores=fuse(sorted,dense,context.requested);
+  for(const item of dense){
+   let hit=hits.get(item.id);
+   // Weak similarities can reinforce a lexical hit but cannot introduce a new source.
+   if(!hit&&item.rerankOnly)continue;
+   if(!hit){
+    const d=active.get(item.id);
+    if(!d)continue;
+    const svc=d.provider==='email'?serviceOf.get(d.id):null;
+    hit={d,parsed:variants[0],svc,score:0,semanticOnly:true,rank:{score:0,freshness_factor:1,usefulness_factor:1},
+     time:ranking==='recent'?(dateMillis(d.source_date)??-Infinity):0};
+    sorted.push(hit);
+   }
+   if(!item.rerankOnly)hit.semantic=item;
+  }
+  for(const [i,hit] of sorted.entries())hit.fused=scores.get(hit.d.id)??1/(i+1);
+  sorted.sort((a,b)=>b.time-a.time||b.fused-a.fused);
+ }
  const start=Math.max(0,Number(offset)||0),page=sorted.slice(start,start+Math.max(1,Math.min(100,limit)));
  const detail=db.prepare('SELECT * FROM sources WHERE id=? AND revision=?');
  const results=page.map(hit=>{
   hit.d=detail.get(hit.d.id,hit.d.revision);
   return present(store,hit,readBody,readAsset);
  });
- return {query,results,total:sorted.length,search_mode:question?'indexed-bm25-question':'indexed-bm25-all-terms',
+ const search_mode=dense?'local-'+context.requested:question?'indexed-bm25-question':'indexed-bm25-all-terms';
+ return {query,results,total:sorted.length,search_mode,
+  ...(context?{semantic_status:context.reason||context.index.state,requested_mode:context.requested,local_embeddings:dense?1:0}:{}),
   ...(question?{evidence_status:'candidates_only'}:{}),morphology:'russian-snowball-v1',ranking,model_calls:0};
 }
