@@ -1,4 +1,4 @@
-import {localEncoder,windows,dimensions,modelId} from './semantic-encoder.mjs';
+import {localEncoder,windows,dimensions,modelId,idleMs} from './semantic-encoder.mjs';
 
 export const semanticContext=Symbol('local search');
 const threshold=.35;
@@ -16,41 +16,49 @@ export function semanticText(row){
   .map(m=>String(m.text||'').trim()).filter(Boolean).join('\n');
 }
 
-// Connection-local table. Delete/replace triggers share the source transaction, including rollbacks.
+// Persistent cache in the archive DB. Delete/replace triggers share the source transaction, including rollbacks.
 // The revision join also protects readers when another connection changes the archive.
 export class SemanticIndex{
  constructor(store,encoder){
   this.db=store.db;
   this.encoder=encoder;
   this.state='building';
-  this.db.exec('PRAGMA temp_store=MEMORY');
-  this.db.exec('CREATE TEMP TABLE semantic_cache(id TEXT PRIMARY KEY,revision TEXT NOT NULL,head BLOB,tail BLOB)');
-  this.db.exec('CREATE TEMP TRIGGER semantic_drop AFTER DELETE ON main.sources BEGIN DELETE FROM semantic_cache WHERE id=OLD.id; END');
-  this.db.exec('CREATE TEMP TRIGGER semantic_change AFTER UPDATE OF revision ON main.sources WHEN OLD.revision<>NEW.revision BEGIN DELETE FROM semantic_cache WHERE id=OLD.id; END');
-  this.stats=this.db.prepare('SELECT count(*) processed,count(head) AS "indexed",count(tail) tails FROM semantic_cache');
+  this.store=store;
+  store.transaction(()=>{
+   this.db.exec(`CREATE TABLE IF NOT EXISTS semantic_cache(
+    id TEXT PRIMARY KEY,revision TEXT NOT NULL,model TEXT NOT NULL,
+    head BLOB CHECK(length(head)=1536),tail BLOB CHECK(length(tail)=1536));
+    CREATE TRIGGER IF NOT EXISTS semantic_drop AFTER DELETE ON sources
+     BEGIN DELETE FROM semantic_cache WHERE id=OLD.id; END;
+    CREATE TRIGGER IF NOT EXISTS semantic_change AFTER UPDATE OF revision ON sources
+     WHEN OLD.revision<>NEW.revision BEGIN DELETE FROM semantic_cache WHERE id=OLD.id; END;`);
+   this.db.prepare('DELETE FROM semantic_cache WHERE model<>?').run(modelId);
+  });
+  this.stats=this.db.prepare('SELECT count(*) processed,count(head) AS "indexed",count(tail) tails FROM semantic_cache WHERE model=?');
+  this.hasVectors=this.db.prepare('SELECT 1 FROM semantic_cache WHERE model=? AND head IS NOT NULL LIMIT 1');
   this.cursor=0;
   this.changes=this.db.prepare('SELECT total_changes() AS local, data_version AS external FROM pragma_data_version');
   this.missing=this.db.prepare(`SELECT s.rowid AS cursor,s.id,s.revision,s.kind,v.body,v.messages
    FROM sources s JOIN versions v ON v.source_id=s.id AND v.revision=s.revision
-   WHERE s.rowid>? AND NOT EXISTS(SELECT 1 FROM semantic_cache c WHERE c.id=s.id AND c.revision=s.revision)
+   WHERE s.rowid>? AND NOT EXISTS(SELECT 1 FROM semantic_cache c WHERE c.id=s.id AND c.revision=s.revision AND c.model=?)
    ORDER BY s.rowid LIMIT 8`);
-  this.write=this.db.prepare('INSERT OR REPLACE INTO semantic_cache SELECT id,revision,?,? FROM sources WHERE id=? AND revision=?');
-  this.scan=this.db.prepare("SELECT c.id,c.head,c.tail,m.category FROM semantic_cache c JOIN sources s ON s.id=c.id AND s.revision=c.revision LEFT JOIN mail_categories m ON s.provider='email' AND m.source_id=c.id WHERE c.head IS NOT NULL");
+  this.write=this.db.prepare('INSERT OR REPLACE INTO semantic_cache SELECT id,revision,?,?,? FROM sources WHERE id=? AND revision=?');
+  this.scan=this.db.prepare("SELECT c.id,c.head,c.tail,m.category FROM semantic_cache c JOIN sources s ON s.id=c.id AND s.revision=c.revision LEFT JOIN mail_categories m ON s.provider='email' AND m.source_id=c.id WHERE c.model=? AND c.head IS NOT NULL");
  }
  status(){
-  const {processed,indexed,tails}=this.stats.get();
-  return {state:this.state,model:modelId,processed,indexed,vector_bytes:(indexed+tails)*dimensions*4};
+  const {processed,indexed,tails}=this.stats.get(modelId);
+  return {state:this.state,model:modelId,worker_running:Boolean(this.encoder.running),idle_seconds:(this.encoder.idleMs??idleMs)/1000,processed,indexed,vector_bytes:(indexed+tails)*dimensions*4};
  }
  async batch(){
   if(this.state==='closed'||this.state==='unavailable')return false;
   const changes=this.changes.get();
   if(this.state==='ready'&&this.last.local===changes.local&&this.last.external===changes.external)return false;
-  let rows=this.missing.all(this.cursor);
+  let rows=this.missing.all(this.cursor,modelId);
   if(!rows.length){
    // A previous row may have changed while the worker was encoding a later batch.
    this.cursor=0;
    this.db.exec('DELETE FROM semantic_cache WHERE NOT EXISTS(SELECT 1 FROM sources s WHERE s.id=semantic_cache.id AND s.revision=semantic_cache.revision)');
-   rows=this.missing.all(0);
+   rows=this.missing.all(0,modelId);
    if(!rows.length){this.state='ready';this.last=changes;return false;}
   }
   this.cursor=rows.at(-1).cursor;
@@ -63,11 +71,13 @@ export class SemanticIndex{
   });
   const vectors=inputs.length?await this.encoder.encode(inputs):[];
   if(this.state==='closed')return false;
-  for(const {id,revision,indices} of jobs){
-   const [head,tail]=indices.map(i=>vectors[i]);
-   this.write.run(head?new Uint8Array(head.buffer,head.byteOffset,head.byteLength):null,
-    tail?new Uint8Array(tail.buffer,tail.byteOffset,tail.byteLength):null,id,revision);
-  }
+  this.store.transaction(()=>{
+   for(const {id,revision,indices} of jobs){
+    const [head,tail]=indices.map(i=>vectors[i]);
+    this.write.run(modelId,head?new Uint8Array(head.buffer,head.byteOffset,head.byteLength):null,
+     tail?new Uint8Array(tail.buffer,tail.byteOffset,tail.byteLength):null,id,revision);
+   }
+  });
   return true;
  }
  start(){
@@ -84,11 +94,10 @@ export class SemanticIndex{
  close(){
   if(this.state==='closed')return;
   clearTimeout(this.timer);this.state='closed';this.encoder.close();
-  this.db.exec('DROP TRIGGER temp.semantic_change; DROP TRIGGER temp.semantic_drop; DROP TABLE temp.semantic_cache');
  }
  matches(query,allowed,service,mode){
   const best=[];
-  for(const row of this.scan.iterate()){
+  for(const row of this.scan.iterate(modelId)){
    if(row.category&&(service==='exclude'||(row.category==='code'&&service!=='only')))continue;
    if(!row.category&&service==='only')continue;
    if(!allowed(row.id))continue;
@@ -128,7 +137,7 @@ export async function prepareSearch(index,query,options){
  const fallback=reason=>({...options,mode:'question',[semanticContext]:{requested:mode,reason}});
  if(query.includes('"')||query.includes(' || '))return fallback('literal');
  if(!index||index.state==='closed'||index.state==='unavailable')return fallback('unavailable');
- if(!index.status().indexed)return fallback(index.state==='ready'?'empty':'building');
+ if(!index.hasVectors.get(modelId))return fallback(index.state==='ready'?'empty':'building');
  try{
   const [vector]=await index.encoder.encode([query]);
   return {...options,mode:'question',[semanticContext]:{requested:mode,index,vector}};

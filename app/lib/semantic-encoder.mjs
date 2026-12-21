@@ -22,7 +22,34 @@ export function vector(bytes){
 }
 
 // No shell, network listener, remote model API or query text in process arguments.
-export function localEncoder(directory,python=process.env.BRAIN_SEMANTIC_PYTHON||'python'){
+export const idleMs=5*60*1000;
+
+export function localEncoder(directory,python=process.env.BRAIN_SEMANTIC_PYTHON||'python',timeout=idleMs){
+ let worker,timer,closed=false,active=0;
+ function unload(){
+  clearTimeout(timer);
+  worker?.close();
+  worker=null;
+ }
+ return {
+  idleMs:timeout,
+  get running(){return Boolean(worker?.running);},
+  close(){closed=true;unload();},
+  async encode(texts){
+   if(closed)throw Error('Local encoder unavailable');
+   clearTimeout(timer);
+   if(!worker?.running)worker=startWorker(directory,python);
+   active++;
+   try{return await worker.encode(texts);}
+   finally{
+    active--;
+    if(!closed&&!active)timer=setTimeout(unload,timeout).unref();
+   }
+  }
+ };
+}
+
+function startWorker(directory,python){
  const script=fileURLToPath(new URL('../python/semantic.py',import.meta.url));
  const proc=spawn(python,['-I','-B',script,directory],{windowsHide:true,stdio:['pipe','pipe','ignore']});
  const lines=createInterface({input:proc.stdout});
@@ -34,7 +61,7 @@ export function localEncoder(directory,python=process.env.BRAIN_SEMANTIC_PYTHON|
   const error=Error('Local encoder unavailable');
   if(current){clearTimeout(current.timer);current.reject(error);current=null;}
   for(const item of pending.splice(0))item.reject(error);
-  lines.close();proc.kill();
+  lines.close();proc.stdin.destroy();proc.kill();
  }
  function next(){
   if(stopped||current||!pending.length)return;
@@ -53,7 +80,7 @@ export function localEncoder(directory,python=process.env.BRAIN_SEMANTIC_PYTHON|
    clearTimeout(current.timer);current.resolve(values);current=null;next();
   }catch{close();}
  });
- return {close,encode(texts){
+ return {get running(){return !stopped;},close,encode(texts){
   if(stopped||pending.length>=16||!texts.length||texts.length>16||texts.some(t=>typeof t!=='string'||t.length>2048))
    return Promise.reject(Error('Local encoder not ready'));
   return new Promise((resolve,reject)=>{pending.push({texts,resolve,reject});next();});

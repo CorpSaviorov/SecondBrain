@@ -1,7 +1,7 @@
 import {mkdtempSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {localEncoder,vector} from './lib/semantic-encoder.mjs';
+import {localEncoder,vector,idleMs} from './lib/semantic-encoder.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {BrainStore} from './store.mjs';
@@ -110,7 +110,7 @@ test('weak similarities can only rerank lexical candidates, encoder errors degra
  assert.equal((await run('"кофе"')).semantic_status,'literal');
  assert.equal(index.status().indexed,1);
 });
-test('external edits, restart and deletion keep current revisions only and leave main schema unchanged',async t=>{
+test('external edits and deletion invalidate persistent vectors even when the worker is off',async t=>{
  const file=join(mkdtempSync(join(tmpdir(),'brain-index-')),'db.sqlite');
  const store=new BrainStore(file),writer=new BrainStore(file);
  const row=body=>({provider:'demo',external_id:'1',title:'',body,messages:[{role:'user',text:body,id:'1'}]});
@@ -128,14 +128,14 @@ test('external edits, restart and deletion keep current revisions only and leave
  await build();
  assert.equal((await lookup('coffee')).total,1);
  index.close();index=make();
- assert.equal(index.status().processed,0);
+ assert.equal(index.status().processed,1);
  await build();
  assert.equal((await lookup('coffee')).total,1);
  changeRecords(writer,{forget:[writer.detail('demo:1')]});
  assert.equal((await lookup('coffee')).total,0);
  await build();
  assert.equal(index.status().processed,0);
- assert.equal(store.db.prepare("SELECT count(*) n FROM main.sqlite_master WHERE name LIKE 'semantic_%'").get().n,0);
+ assert.equal(store.db.prepare('SELECT count(*) n FROM semantic_cache').get().n,0);
  assert.equal(store.db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
 });
 test('missing Python and malformed model output never become valid embeddings',async()=>{
@@ -144,4 +144,48 @@ test('missing Python and malformed model output never become valid embeddings',a
  finally{encoder.close();}
  assert.throws(()=>vector(Buffer.alloc(2)),/length/);
  assert.throws(()=>vector(Buffer.alloc(384*4)),/norm/);
+});
+test('disk cache survives reopening, indexes only missing rows in batches and rejects another model',async t=>{
+ const file=join(mkdtempSync(join(tmpdir(),'brain-restart-')),'db.sqlite');
+ const calls=[];
+ const encoder={async encode(texts){calls.push(texts.length);return texts.map(encode);},close(){}};
+ let store=new BrainStore(file),index=new SemanticIndex(store,encoder);
+ t.after(()=>{index.close();store.close();});
+ const add=(id,body)=>store.ingest({provider:'demo',external_id:String(id),title:'',body,messages:[{role:'user',text:body,id:'1'}]});
+ const build=async()=>{while(await index.batch()){}};
+ for(let i=0;i<17;i++)add(i,'кофе');
+ await build();
+ assert.deepEqual(calls,[8,8,1]);
+ index.close();store.close();
+ store=new BrainStore(file);
+ index=new SemanticIndex(store,encoder);
+ await build();
+ assert.equal(index.status().indexed,17);
+ assert.equal(calls.length,3);
+ index.close();
+ add(2,'велосипед');
+ store.db.exec("UPDATE semantic_cache SET model='obsolete' WHERE id='demo:4'");
+ index=new SemanticIndex(store,encoder);
+ await build();
+ assert.deepEqual(calls,[8,8,1,2]);
+ assert.equal(index.status().indexed,17);
+});
+test('idle timeout resets on use and never interrupts a pending batch', {skip:!process.env.BRAIN_SEMANTIC_DIR},async t=>{
+ const encoder=localEncoder(process.env.BRAIN_SEMANTIC_DIR);
+ t.after(()=>encoder.close());
+ t.mock.timers.enable({apis:['setTimeout']});
+ assert.equal(idleMs,300000);
+ assert.equal(encoder.running,false);
+ await encoder.encode(['кофе']);
+ t.mock.timers.tick(299999);
+ assert.equal(encoder.running,true);
+ const next=encoder.encode(['велосипед']);
+ t.mock.timers.tick(1);
+ await next;
+ t.mock.timers.tick(299999);
+ assert.equal(encoder.running,true);
+ t.mock.timers.tick(1);
+ assert.equal(encoder.running,false);
+ await encoder.encode(['bicycle']);
+ assert.equal(encoder.running,true);
 });
