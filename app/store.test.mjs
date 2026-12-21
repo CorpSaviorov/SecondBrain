@@ -3,6 +3,37 @@ import assert from 'node:assert/strict';
 import {BrainStore} from './store.mjs';
 import {chatgptRecord,claudeRecord,importPayload} from './formats.mjs';
 const record=(id,title,body,time='2026-04-01T10:00:00Z')=>({provider:'chatgpt',external_id:id,title,body,messages:[{id:'m1',role:'user',text:body,time}],source_date:time,coverage:{saved_text:true}});
+test('ambiguous legacy keys cannot overwrite a different account or its pending imports',()=>{
+ const s=new BrainStore(':memory:');
+ try{
+  const first=s.ingest(record('work:42','First','protected'));
+  const other={...record('42','Other','unrelated'),account:'work',schema:'secondbrain-source-v1'};
+  assert.throws(()=>s.ingest(other),/identity conflict/i);
+  assert.throws(()=>importPayload(s,{...other,coverage:{partial:true}}),/identity conflict/i);
+  assert.equal(s.detail(first.id).body,'protected');
+  assert.equal(s.stats().versions,1);
+  assert.equal(s.db.prepare('select count(*) n from pending_captures').get().n,0);
+ }finally{s.close();}
+});
+test('undated snapshots preserve a dated head, archive changes and keep the search index current',()=>{
+ const s=new BrainStore(':memory:');
+ try{
+  const current=record('dated','Current','approved'),first=s.ingest(current);
+  const undated={...current,source_date:null,messages:current.messages.map(({time,...m})=>m)};
+  const unknown={...undated,title:'Draft',body:'uncertain',messages:[{id:'x',role:'user',text:'uncertain'}]};
+  const r=s.ingest(unknown,{raw:unknown});
+  assert.equal(r.archived_undated_version,true);
+  assert.equal(s.detail(first.id).revision,first.revision);
+  assert.equal(s.search('uncertain').total,0);
+  assert.equal(s.stats().versions,2);
+  assert.equal(s.db.prepare('select count(*) n from raw_captures').get().n,1);
+  assert.equal(s.ingest({...unknown,source_date:'2026-11-01'}).changed,true);
+  s.ingest(unknown);
+  assert.equal(s.detail(first.id).source_date,'2026-11-01');
+  assert.equal(s.search('uncertain').total,1);
+  assert.equal(s.db.prepare('select count(*) n from source_fts').get().n,1);
+ }finally{s.close();}
+});
 test('repeat capture is idempotent and a changed source invalidates its card',()=>{
  const s=new BrainStore(':memory:'),a=record('a','Пример','Работа с типами'),first=s.ingest(a),repeat=s.ingest(a);
  assert.equal(first.changed,true);assert.equal(repeat.changed,false);assert.equal(s.stats().versions,1);

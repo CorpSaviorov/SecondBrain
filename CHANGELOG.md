@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Импорт отклоняет конфликт с существующим ID другого источника. Новая версия без даты сохраняется в истории, если у текущей версии есть дата. Повторный импорт той же версии без даты больше не стирает известную дату.
+- При добавлении нового источника пропускается лишнее сканирование FTS5. При обновлении записи старый текст по-прежнему заменяется.
+
 - Experimental Dots snapshot and incremental text import with stable message IDs, replay protection and a read-only preview. Requires a separate authorized way to obtain messages.
 - Local Antigravity transcript collection and memory-first MCP configuration.
 - Improved Obsidian note dates and last-30-days record statistics.

@@ -4,6 +4,9 @@ English | [Русский](CHANGELOG.md)
 
 ## Unreleased
 
+- Imports reject an existing ID owned by a different source. Undated revisions are archived when the current version has a known date. Reimporting the same version without a date preserves the existing date.
+- First-time imports skip a redundant FTS5 scan. Updates still replace the previous indexed text.
+
 - Experimental Dots snapshot and incremental text import with stable message IDs, replay protection and a read-only preview. Requires a separate authorized way to obtain messages.
 - Local Antigravity transcript collection and memory-first MCP configuration.
 - Improved Obsidian note dates and last-30-days record statistics.

@@ -65,11 +65,22 @@ export class BrainStore{
   initializeAttachmentStorage(this);
  }
  transaction(fn){this.db.exec('BEGIN IMMEDIATE');try{const r=fn();this.db.exec('COMMIT');return r;}catch(e){this.db.exec('ROLLBACK');throw e;}}
+ // Legacy IDs are public and can contain colons. Never infer ownership by splitting one.
+ sourceHead(id,{provider,external_id,account='personal'}){
+  if(typeof account!=='string'||!account)throw Error('Invalid source account');
+  const head=this.db.prepare('SELECT provider,account,external_id,revision,source_date,date_basis,kind,metadata FROM sources WHERE id=?').get(id);
+  if(head&&(head.provider!==provider||head.account!==account||head.external_id!==external_id)){
+   const error=Error('Source identity conflict: existing ID belongs to another source');
+   error.statusCode=409;throw error;
+  }
+  return head;
+ }
  ingest(record,{raw,transport='import',persistRaw=true}={}){
   if(!record||!/^[a-z][a-z0-9_-]{0,40}$/.test(record.provider)||typeof record.external_id!=='string'||!record.external_id)throw Error('Unknown source identity');
   if(typeof record.title!=='string'||!Array.isArray(record.messages)||typeof record.body!=='string')throw Error('Source requires title, body and messages');
   if(!this.db.isTransaction)return this.transaction(()=>this.ingest(record,{raw,transport,persistRaw}));
   const id=sourceKey(record.provider,record.external_id,record.account);
+  const previous=this.sourceHead(id,record);
   const policy=importPolicy(this.db,id);
   if(policy?.forgotten)return {id,changed:false,new_source:false,skipped:'forgotten-record'};
   if(policy?.redact){
@@ -88,10 +99,10 @@ export class BrainStore{
   const rawBytes=raw===undefined?null:Buffer.isBuffer(raw)?raw:Buffer.from(typeof raw==='string'?raw:json(raw));
   const rawHash=rawBytes?hash(rawBytes):record.raw_hash||revision,now=stamp();
   let sourceDate=record.source_date,dateBasis=record.date_basis||'source-declared';
-  if(!sourceDate){sourceDate=messages.map(m=>m.time).filter(d=>dateMillis(d)!==null).sort((a,b)=>dateMillis(b)-dateMillis(a))[0]||null;dateBasis='message';}
-  if(sourceDate&&dateMillis(sourceDate)===null)sourceDate=null;
+  if(!sourceDate||dateMillis(sourceDate)===null){sourceDate=messages.map(m=>m.time).filter(d=>dateMillis(d)!==null).sort((a,b)=>dateMillis(b)-dateMillis(a))[0]||null;dateBasis='message';}
   {
-   const previous=this.db.prepare('SELECT revision,source_date,kind,metadata FROM sources WHERE id=?').get(id),changed=previous?.revision!==revision;
+   const changed=previous?.revision!==revision;
+   if(!changed&&!sourceDate&&previous.source_date){sourceDate=previous.source_date;dateBasis=previous.date_basis;}
    if(record.provider==='chatgpt' && previous?.kind!=='dot' && changed && transport!=='local-redaction' && transport!=='dot-local-snapshot'){
     const dots=this.db.prepare("SELECT id,revision FROM sources WHERE provider='chatgpt' AND account=? AND kind='dot'").all(account);
     if(dots.length){
@@ -107,11 +118,13 @@ export class BrainStore{
      return {id,changed:false,new_source:false,skipped:'dot-history-conflict'};
     record={...record,metadata:{...record.metadata,dot_name:JSON.parse(previous.metadata).dot_name}};
    }
-   if(transport!=='direct-note-connector'&&previous&&sourceDate&&previous.source_date&&dateMillis(sourceDate)<dateMillis(previous.source_date)){
+   const undated=changed&&!sourceDate&&previous?.source_date;
+   if(undated||(transport!=='direct-note-connector'&&sourceDate&&previous?.source_date&&dateMillis(sourceDate)<dateMillis(previous.source_date))){
     this.db.prepare('INSERT OR IGNORE INTO versions VALUES(?,?,?,?,?,?)').run(id,revision,record.title,record.body,json(messages),now);
     if(rawBytes&&persistRaw)this.db.prepare('INSERT OR IGNORE INTO raw_captures VALUES(?,?,?,?)').run(rawHash,rawBytes,'application/json',now);
     this.db.prepare('INSERT OR IGNORE INTO capture_receipts VALUES(?,?,?,?,?)').run(id,revision,rawHash,transport,now);
-    return {id,revision:previous.revision,changed:false,new_source:false,archived_older_version:true,messages:messages.length};
+    return {id,revision:previous.revision,changed:false,new_source:false,archived_revision:revision,
+     ...(undated?{archived_undated_version:true}:{archived_older_version:true}),messages:messages.length};
    }
    this.db.prepare(`INSERT INTO sources VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
     kind=excluded.kind,title=excluded.title,revision=excluded.revision,source_date=excluded.source_date,date_basis=excluded.date_basis,
@@ -126,7 +139,9 @@ export class BrainStore{
     const terms=new Map();
     for(const [text,weight,isBody]of [[record.title,4,0],[path.basename(record.source_path||''),2,0],[record.body,1,1]])for(const token of words(text))for(const t of indexTerms(token)){const r=terms.get(t)||{tf:0,body:0};r.tf+=weight;r.body+=isBody;terms.set(t,r);}
     const put=this.db.prepare('INSERT INTO terms VALUES(?,?,?,?)');for(const [t,r]of terms)put.run(t,id,r.tf,r.body);
-    this.db.prepare('DELETE FROM source_fts WHERE source_id=?').run(id);this.db.prepare('INSERT INTO source_fts VALUES(?,?,?)').run(id,record.title,record.body);
+    // source_id is UNINDEXED in FTS5. Only replacements have an old row to scan for.
+    if(previous)this.db.prepare('DELETE FROM source_fts WHERE source_id=?').run(id);
+    this.db.prepare('INSERT INTO source_fts VALUES(?,?,?)').run(id,record.title,record.body);
     this.db.prepare('DELETE FROM links WHERE source_id=? AND kind=?').run(id,'wikilink');
     const link=this.db.prepare('INSERT OR IGNORE INTO links VALUES(?,?,?)');
     for(const m of record.body.matchAll(/\[\[([^\]|#]+)(?:[^\]]*)\]\]/g))link.run(id,m[1].trim(),'wikilink');
