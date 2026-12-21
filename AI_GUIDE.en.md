@@ -41,6 +41,8 @@ Question mode allows partial matches. Double-quoted phrases are required. The se
 
 For paraphrases or translation, try [optional local retrieval](docs/SEMANTIC.en.md) with `hybrid` or `semantic`. Check `search_mode` and `semantic_status`. A `semantic_window` excerpt may lack the answer.
 
+For [decision history](docs/FACT_HISTORY.en.md), call `brain_search` with `{"query":"Atlas","fact":"Atlas / database","as_of":"2025-01-31","known_on":"2025-03-31","limit":8}`. Check `fact_history.status`, evidence and coverage. Only `stated` has a single reported value. Show competing versions and dates for conflicts.
+
 To check a verbatim user statement, repeat `brain_search` with `{"query":"Atlas","mode":"question","limit":8,"claim":"We chose SQLite for Atlas"}`. Use a broad query to catch changes of decision. HTTP `GET /api/search` uses `q` for the query. URLs may be logged. Keep secrets out of requests. Omitting `claim` preserves the old response format.
 
 Supply a single line of 6–240 UTF-16 units. Matching compares whole turns case-sensitively, ignoring surrounding whitespace and a final period. Read `claim_check.status`.

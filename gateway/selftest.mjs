@@ -85,6 +85,9 @@ try {
   check('MCP: длинный вопрос через шлюз', answer.search_mode === 'indexed-bm25-question' && answer.results[0]?.id === hits[0]?.id);
   const checked = await mcp({jsonrpc:'2.0', id:34, method:'tools/call', params:{name:'brain_search', arguments:{query:'ноутбук', claim:'Ноутбук доставили на Луну'}}}).then(r => r.json());
   check('MCP: шлюз передаёт проверку утверждения', JSON.parse(checked.result?.content?.[0]?.text || '{}').claim_check?.status === 'insufficient');
+  const timeline = await mcp({jsonrpc:'2.0', id:35, method:'tools/call', params:{name:'brain_search', arguments:{query:'ноутбук',fact:'Атлас / database',as_of:'2025-01-01',known_on:'2025-02-01'}}}).then(r => r.json());
+  const history = JSON.parse(timeline.result?.content?.[0]?.text || '{}').fact_history;
+  check('MCP: история с разными датами через шлюз', history?.status === 'unknown' && history.as_of === '2025-01-01' && history.known_on === '2025-02-01');
   check('MCP: запрос с чужого сайта отклонён', (await mcp({jsonrpc: '2.0', id: 4, method: 'tools/list'}, t1.access_token, {Origin: 'https://evil.example'})).status === 403);
   const badHost = await new Promise(res => { import('node:http').then(({default: http}) => { const r = http.request({host: '127.0.0.1', port: GW, path: '/healthz', headers: {Host: 'evil.example'}}, x => { x.resume(); res(x.statusCode); }); r.on('error', () => res(0)); r.end(); }); });
   check('чужой Host отклонён', badHost === 403);
