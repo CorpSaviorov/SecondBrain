@@ -71,6 +71,7 @@ test('direct capture → SQLite → BM25 → bounded MCP; repeats do not duplica
   const viaHttp=await(await fetch(url+'/api/search?'+new URLSearchParams({q:query,mode:'question',claim}))).json();
   assert.deepEqual(viaHttp.claim_check,checked);
   assert.equal(rest.fact_history,undefined);
+  assert.equal(rest.fact_candidates,undefined);
   const decision={...message,content:{parts:['Для проекта Атлас выбрали SQLite.']}};
   await post('/api/ingest',{...packet,data:{...packet.data,conversation_id:'atlas',messages:[decision]}});
   const args={query:'Атлас',fact:'Атлас / database',as_of:'2026-12-01',known_on:'2026-12-01'};
@@ -78,6 +79,10 @@ test('direct capture → SQLite → BM25 → bounded MCP; repeats do not duplica
   assert.equal(history.value,'SQLite');
   const httpHistory=await(await fetch(url+'/api/search?'+new URLSearchParams({q:args.query,fact:args.fact,as_of:args.as_of,known_on:args.known_on}))).json();
   assert.deepEqual(httpHistory.fact_history,history);
+  const discovery=JSON.parse((await post('/mcp',{jsonrpc:'2.0',id:35,method:'tools/call',params:{name:'brain_search',arguments:{query:'Атлас',discover_facts:true}}})).result.content[0].text).fact_candidates;
+  assert.equal(discovery.candidates[0].value,'SQLite');
+  assert.equal(discovery.candidates[0].evidence.role,'user');
+  assert.deepEqual((await(await fetch(url+'/api/search?q='+encodeURIComponent('Атлас')+'&discover_facts=true')).json()).fact_candidates,discovery);
   const port=new URL(url).port,raw=(path,headers,method='GET',body)=>new Promise((ok,bad)=>{const r=http.request({host:'127.0.0.1',port,path,method,headers},res=>{res.resume();res.on('end',()=>ok(res));});r.on('error',bad);if(body)r.write(body);r.end();});
   assert.equal((await raw('/api/stats',{Host:'evil.example'})).statusCode,403);
   assert.equal((await raw('/api/processing/run',{Origin:'https://evil.example','Content-Type':'text/plain'},'POST','{}')).statusCode,403);

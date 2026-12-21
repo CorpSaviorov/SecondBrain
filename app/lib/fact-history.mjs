@@ -1,6 +1,7 @@
 import {turns,quote} from './dialogue-evidence.mjs';
 import {dateMillis} from './ranking.mjs';
 import {mask} from './secrets.mjs';
+import {sentences,localFact,proposals,keyFor,quotedContext} from './fact-extraction.mjs';
 
 const day=ms=>new Date(ms+10800000).toISOString().slice(0,10);
 function date(value){
@@ -62,8 +63,9 @@ export function factHistory(store,options,hits){
  const today=day(Date.now());
  const {fact,as_of=today,known_on=today}=options;
  const parse=parser(fact);
+ const key=keyFor(...fact.split('/'));
  date(as_of);date(known_on);
- const warnings=new Set(),events=[],review=[];
+ const warnings=new Set(),events=[],review=[],suggestions=[];
  const read=store.db.prepare('SELECT v.messages FROM versions v JOIN sources s ON s.id=v.source_id AND s.revision=v.revision WHERE s.id=? AND s.revision=? AND length(CAST(v.messages AS BLOB))<=2097152');
  const page=hits.results.slice(0,8);
  if(hits.total>page.length)warnings.add('more_results');
@@ -73,32 +75,60 @@ export function factHistory(store,options,hits){
   const row=read.get(hit.id,hit.revision);
   if(!row){warnings.add('unavailable_revision');continue;}
   scanned++;
-  for(const turn of turns(JSON.parse(row.messages))){
-   if(turn.role!=='user')continue;
-   const ms=dateMillis(turn.time);
-   if(ms!==null&&day(ms)>known_on)continue;
-   const flag=reason=>{
-    warnings.add(reason);
-    if(review.length<3)review.push({reason,id:hit.id,revision:hit.revision,...quote(turn,0)});
-   };
-   if(turn.content.length>1024){
-    if(fold(turn.content).includes(fold(fact.split('/')[0])))flag('long_context');
-    continue;
+  const dialogue=[...turns(JSON.parse(row.messages))];
+  for(const message of dialogue){
+   if(message.role!=='user')continue;
+   const quoted=quotedContext(message.content);
+   for(const turn of sentences(message)){
+    const ms=dateMillis(turn.time);
+    if(ms!==null&&day(ms)>known_on)continue;
+    const flag=reason=>{
+     warnings.add(reason);
+     if(review.length<3)review.push({reason,id:hit.id,revision:hit.revision,...quote(turn,0)});
+    };
+    if(turn.content.length>1024){
+     if(fold(turn.content).includes(fold(fact.split('/')[0])))flag('long_context');
+     continue;
+    }
+    if(key==='self / city'&&/^(?:я (?:уже |больше )?не живу|i (?:no longer live|don't live|do not live))/iu.test(turn.content)){
+     flag('unresolved_followup');continue;
+    }
+    if(key==='self / employer'&&/^(?:я (?:уволил|уш[её]л|больше не работаю)|i (?:left|quit|no longer work))/iu.test(turn.content)){
+     flag('unresolved_followup');continue;
+    }
+    // A follow-up without a subject may concern another project. Never silently keep the old value.
+    if(/\/\s*database\s*$/iu.test(fact)&&/^(?:(?:мы|we) )?(?:переехали на|перешли на|теперь используем|migrated to|switched to|now use) /iu.test(turn.content)&&
+       events.some(e=>e.evidence.id===hit.id)&&! / for .+/iu.test(turn.content))flag('unresolved_followup');
+    if(/^(?:нет[,! ]+я передумал[аи]?|отменяю|я передумал[аи]?|i changed my mind|cancel that)[.!]?$/iu.test(turn.content)&&
+       events.some(e=>e.evidence.id===hit.id))flag('unresolved_followup');
+    let parsed=parse(turn.content);
+    if(!parsed){
+     const extracted=localFact(turn.content);
+     if(extracted&&keyFor(extracted.subject,extracted.field)===key)parsed=extracted;
+    }
+    if(!parsed)continue;
+    if(quoted){
+     flag('quoted_context');continue;
+    }
+    if(parsed.invalid){flag('ambiguous_statement');continue;}
+    if(ms===null||parsed.from&&dateMillis(parsed.from)===null){flag('missing_or_invalid_time');continue;}
+    if(events.length===24){warnings.add('event_limit');break;}
+    events.push({kind:parsed.kind,value:parsed.value,valid_from:parsed.from||day(ms),explicit_date:Boolean(parsed.from),
+     evidence:{id:hit.id,revision:hit.revision,...quote(turn,0)}});
    }
-   // A follow-up without a subject may concern another project. Never silently keep the old value.
-   if(/\/\s*database\s*$/iu.test(fact)&&/^(?:(?:мы|we) )?(?:переехали на|перешли на|теперь используем|migrated to|switched to|now use) /iu.test(turn.content)&&
-      events.some(e=>e.evidence.id===hit.id)&&! / for .+/iu.test(turn.content))flag('unresolved_followup');
-   if(/^(?:нет[,! ]+я передумал[аи]?|отменяю|я передумал[аи]?|i changed my mind|cancel that)[.!]?$/iu.test(turn.content)&&
-      events.some(e=>e.evidence.id===hit.id))flag('unresolved_followup');
-   const parsed=parse(turn.content);
-   if(!parsed)continue;
-   if(parsed.invalid){flag('ambiguous_statement');continue;}
-   if(ms===null||parsed.from&&dateMillis(parsed.from)===null){flag('missing_or_invalid_time');continue;}
-   if(events.length===24){warnings.add('event_limit');break;}
-   events.push({kind:parsed.kind,value:parsed.value,valid_from:parsed.from||day(ms),explicit_date:Boolean(parsed.from),
-    evidence:{id:hit.id,revision:hit.revision,...quote(turn,0)}});
+  }
+  // Unverified interpretations cannot replace a decision. A new candidate blocks a stale answer.
+  for(const candidate of proposals(store,hit,dialogue)){
+   const e=candidate.evidence,ms=dateMillis(e.time);
+   if(keyFor(candidate.subject,candidate.field)!==key||ms!==null&&day(ms)>known_on)continue;
+   if(events.some(x=>x.evidence.id===e.id&&x.evidence.message_id===e.message_id&&x.value===candidate.value))continue;
+   warnings.add('model_candidate');
+   suggestions.push({reason:'model_candidate',proposed_value:candidate.value,proposed_kind:candidate.kind,...e});
   }
  }
+ // Newest proposed readings are visible first, independently of BM25 order.
+ suggestions.sort((a,b)=>(dateMillis(b.time)??-Infinity)-(dateMillis(a.time)??-Infinity));
+ review.push(...suggestions.slice(0,3));
  const written=e=>dateMillis(e.evidence.time);
  events.sort((a,b)=>written(a)-written(b)||a.evidence.id.localeCompare(b.evidence.id)||a.evidence.offset-b.evidence.offset);
  // Corrections amend an earlier statement in this chat. Preserve both originals.

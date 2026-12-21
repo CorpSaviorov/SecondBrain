@@ -14,6 +14,23 @@ test('long sources resume from saved parts and receive bounded synthesis without
 test('scheduler has one lock and skips hourly catch-up; disabled connectors do not invoke model',async()=>{let time=Date.now();const f=fixture({clock:()=>time});f.s.ingest(source('a'));f.s.ingest(source('b'));f.s.ingest(source('c'));const first=await f.w.run('scheduled');assert.equal(first.units,3);assert.equal((await f.w.run('scheduled')).idle,true);assert.equal(f.calls(),3);f.s.ingest(source('d'));assert.equal((await f.w.run('scheduled')).units,1);assert.equal(f.calls(),4);assert.equal(f.s.db.prepare('SELECT count(*) n FROM processing_runs').get().n,2);f.s.close();});
 test('missing rates block before network; queue survives reopening without starting historical work',async()=>{const root=fs.mkdtempSync(path.join(os.tmpdir(),'brain-worker-db-')),file=path.join(root,'brain.sqlite');let f=fixture({store:new BrainStore(file)});f.p.save({input_usd_per_million:null});f.s.ingest(source('a'));assert.equal((await f.w.run()).blocked,true);assert.equal(f.calls(),0);f.s.close();f=fixture({store:new BrainStore(file)});assert.equal(f.w.status().counts.waiting,1);await f.w.run();assert.equal(f.w.status().counts.complete,1);f.s.close();});
 test('authoritative roles and window reject converting assistant advice into a user decision',()=>{const d={...source('a'),id:'chatgpt:a',revision:'rev',kind:'chat'},v={messages:JSON.stringify([{id:'m',role:'assistant',text:'Предлагаю хранить записи в локальной базе данных.'}]),body:''},s=freezeSource(d,v),p=reviewPacket(s,0),r=answer(p);r.items[0].kind='accepted_decision';assert.throws(()=>validateReview(r,s,0),/роль|автора|сообщение/);});
+test('one existing card request extracts grounded candidates and updates on the next revision',async t=>{
+ const {discoverFacts}=await import('./lib/fact-extraction.mjs');
+ const f=fixture({reply:p=>{
+  assert.ok(p.output_contract.facts);
+  const r=answer(p),q=r.items[0].evidence[0];
+  r.facts=[{kind:'change',subject:'Vega',field:'palette',value:q.quote.includes('синюю')?'синюю':'белую',unit_id:q.unit_id,quote:q.quote}];
+  return r;
+ }});
+ t.after(()=>f.s.close());
+ for(const [i,value] of ['синюю','белую'].entries()){
+  f.s.ingest(source('branding','Для Vega утвердили '+value+' палитру.'));
+  assert.equal((await f.w.run()).changed_cards,1);
+  assert.equal(f.calls(),i+1);
+  const found=discoverFacts(f.s,f.s.search('Vega'));
+  assert.deepEqual(found.candidates.map(c=>c.value),[value]);
+ }
+});
 test('separate worker instances share one lock and cannot charge concurrently',async()=>{
  let release;const f=fixture({reply:async p=>{await new Promise(r=>release=r);return answer(p);}});f.s.ingest(source('a'));const first=f.w.run('manual',{maxUnits:1});while(!release)await new Promise(r=>setImmediate(r));const second=new CardWorker(f.s,f.p);assert.equal((await second.run()).busy,true);assert.equal(f.calls(),1);release();assert.equal((await first).changed_cards,1);f.s.close();
 });

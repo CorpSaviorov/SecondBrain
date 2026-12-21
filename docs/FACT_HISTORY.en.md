@@ -2,6 +2,16 @@
 
 [Русский](FACT_HISTORY.md)
 
+## Automatic extraction
+
+Call brain_search with `{"query":"Atlas","mode":"question","limit":8,"discover_facts":true}` or GET /api/search?q=Atlas&discover_facts=true. This opt-in response can expose additional personal details within retrieved conversations. Avoid secrets in URLs. Inspect subject, field, value, origin and evidence in fact_candidates.candidates. Check partial. Up to 24 examples from the first eight hits are returned. Use the resulting key, for example `Atlas / owner`, in a separate fact query. When both features are requested, known_on also limits candidates by message date. Only history uses as_of.
+
+Local rules scan current user turns sentence by sentence at retrieval. They cover selected English and Russian expressions for database, budget, deadline, owner, region and personal attributes such as `self / city`, `self / employer`, `self / occupation`, `self / name` and `self / favorite color`. A report of an activity, purchase, education or preference requires source review and cannot replace a profile value. Wording and date coverage are limited.
+
+If chat card processing is already enabled, the existing request can additionally propose up to six facts about arbitrary fields per window. They are stored in the full or part card. No extra API call or historical reprocessing is scheduled. Prompt, schema and output token usage may increase. Each proposal must have a matching revision and user message with a unique quote containing both subject and value. The field and interpretation remain unverified. These proposals carry origin card and status review. A new unsupported reading blocks a stale unambiguous answer. Inspect fact_history.review and the original source. No model proposal can overwrite a decision on its own.
+
+## State on a date
+
 Use `brain_search` with a broad project query such as `{"query":"Atlas","fact":"Atlas / database","as_of":"2025-02-28","known_on":"2025-03-05","limit":8}`. For GET /api/search use q instead of query. Omitting all history parameters preserves the original response.
 
 If the owner wrote “We chose SQLite for Atlas” in January and “From 2025-02-01 we switched to Redis for Atlas” on March 5, the query returns Redis. A known_on cutoff of February 28 gives SQLite. A correction instead of a change revises the earlier statement retroactively and keeps both quotes.
