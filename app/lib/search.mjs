@@ -7,6 +7,7 @@ import {parseQuery} from './query.mjs';
 const filler=new Set(words('а в во и или к ко как какой какая какие какую где когда почему что чем чём кто кого мы я ты он она они это этот у о об по на за с со от до для из ли был была было были есть мне мой наш вы не бы ней нём the a an of on at in to or with and for is are am was were be been being have had has i my we our you your me it this that what where when which who why how did does do can could would should please').map(searchTerm));
 const unique=items=>[...new Set(items)];
 const indexKeys=parsed=>unique(parsed.terms.map(searchTerm));
+export const isContentTerm=key=>!filler.has(key);
 
 function locate(text,parsed,weights){
  const lower=text.toLowerCase();

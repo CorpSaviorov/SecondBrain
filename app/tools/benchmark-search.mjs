@@ -2,6 +2,7 @@
 // Only the public, pinned dataset is accepted. No external API or configured database.
 import fs from 'node:fs';
 import {BrainStore,hash} from '../store.mjs';
+import {dialogueEvidence,dialogueText} from '../lib/dialogue-evidence.mjs';
 
 const raw=fs.readFileSync(process.argv[2]);
 if(hash(raw)!=='d6f21ea9d60a0d56f34a05b609c79c88a451d2ae03597821ea3d5a9678c3a442')throw Error('Expected LongMemEval S cleaned');
@@ -26,6 +27,22 @@ for(const [n,x] of tasks.entries()){
    const ids=[...new Set(hits.map(item=>x.haystack_session_ids[Number(item.id.slice(5))]))];
    const ranks=ids.flatMap((id,i)=>x.answer_session_ids.includes(id)?[i+1]:[]);
    runs[mode]={rejected,ms,ranks,hits:ids.length};
+   if(mode==='question'){
+    const page=[...new Set(ids.slice(0,5))].map(id=>hits.find(h=>x.haystack_session_ids[Number(h.id.slice(5))]===id));
+    const before=performance.now(),clips=dialogueEvidence(store,x.question,page);
+    const excerptMs=performance.now()-before;
+    let marked=0,firstTwo=0,quoted=0,chars=0;
+    for(const hit of page){
+     const session=x.haystack_sessions[Number(hit.id.slice(5))],text=dialogueText(session.map(m=>({role:m.role,text:m.content})));
+     firstTwo+=session.slice(0,2).filter(m=>m.has_answer).length;
+     for(const clip of clips.get(hit.id)||[]){
+      if(text.slice(clip.offset,clip.offset+clip.quote.length)!==clip.quote||session[Number(clip.message_id)].role!==clip.role)throw Error('Incorrect excerpt');
+      quoted++;chars+=clip.quote.length;
+      if(session[Number(clip.message_id)].has_answer)marked++;
+     }
+    }
+    runs[mode].evidence={marked,firstTwo,quoted,chars,excerptMs,total:x.haystack_sessions.flat().filter(m=>m.has_answer).length};
+   }
   }
   trials.push({n,group:x.question_type,absent:x.question_id.endsWith('_abs'),gold:new Set(x.answer_session_ids).size,runs});
  }finally{store.close();}
@@ -51,4 +68,9 @@ function score(mode,rows){
 }
 const summary=Object.fromEntries(modes.map(mode=>[mode,{overall:score(mode,trials),
  groups:Object.fromEntries([...new Set(trials.map(x=>x.group))].map(group=>[group,score(mode,trials.filter(x=>x.group===group))]))}]));
+const evidence=trials.filter(x=>!x.absent).map(x=>x.runs.question.evidence);
+const mean=f=>evidence.reduce((sum,e)=>sum+f(e),0)/evidence.length;
+summary.question.excerpts={markedMessageRecall:mean(e=>e.marked/e.total),firstTwoRecall:mean(e=>e.firstTwo/e.total),
+ averageCharacters:mean(e=>e.chars),checked:trials.reduce((sum,x)=>sum+x.runs.question.evidence.quoted,0),
+ p95ms:evidence.map(e=>e.excerptMs).sort((a,b)=>a-b)[Math.ceil(.95*evidence.length)-1]};
 console.log(JSON.stringify({summary,trials}));

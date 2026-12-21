@@ -4,8 +4,8 @@ English | [Русский](CHANGELOG.md)
 
 ## Unreleased
 
+- In question mode MCP returns up to two verbatim excerpts per matching conversation with speaker role, message ID, dialogue offset and source revision.
 - Local search supports full questions in Records, HTTP and MCP via `mode=question`. Strict matching remains the default. Unquoted queries load full texts only for the selected page. Compare modes on public LongMemEval S with `node app/tools/benchmark-search.mjs path-to-dataset.json`.
-
 - Imports reject an existing ID owned by a different source. Undated revisions are archived when the current version has a known date. Reimporting the same version without a date preserves the existing date.
 - First-time imports skip a redundant FTS5 scan. Updates still replace the previous indexed text.
 

@@ -39,7 +39,12 @@ test('direct capture → SQLite → BM25 → bounded MCP; repeats do not duplica
   const query='Когда мы обсуждали рефакторинг TypeScript?';
   const searchMcp=async mode=>JSON.parse((await(await mpost({jsonrpc:'2.0',id:12,method:'tools/call',params:{name:'brain_search',arguments:{query,mode}}})).json()).result.content[0].text);
   assert.equal((await searchMcp('strict')).total,0);
-  assert.equal((await searchMcp('question')).results[0].id,'chatgpt:fixture');
+  const found=(await searchMcp('question')).results[0];
+  assert.equal(found.id,'chatgpt:fixture');
+  const excerpt=found.excerpts[0];
+  assert.equal(excerpt.role,'user');assert.equal(excerpt.message_id,'m1');
+  assert.equal(gr.revision,found.revision);
+  assert.equal(gr.body.slice(excerpt.offset,excerpt.offset+excerpt.quote.length),excerpt.quote);
   const rest=await(await fetch(url+'/api/search?mode=question&q='+encodeURIComponent(query))).json();
   assert.equal(rest.search_mode,'indexed-bm25-question');
   assert.equal(rest.evidence_status,'candidates_only');

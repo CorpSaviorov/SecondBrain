@@ -41,6 +41,8 @@ Question mode allows partial matches. Double-quoted phrases are required. The se
 
 Try Russian and Latin names and synonyms. Use up to three alternatives separated by " || ". The default is three results. The limit may be 1–8. Optional provider, since and ranking (balanced, recent, relevance) narrow or reorder results. Check dates before treating a record as current. Results may include summaries and relevant card items. Search also indexes attachment text.
 
+In question mode the MCP tool returns up to two chat excerpts from user or assistant messages. Each excerpt carries role, message_id, quote (up to 240 UTF-16 units), offset and clipped. Pass the record id and the excerpt offset to brain_get_record. Compare the revision in both responses and search again if it changed. Offsets refer to the displayed dialogue. Title-only or card-only hits and message arrays above 2 MiB may have no excerpts. For attachments use attachment_id.
+
 ### brain_get_record
 
 Use the record ID to inspect original text, dates, roles, evidence and context. Long content is chunked (approximately 3,000 characters); continue with offset and next_offset when more context is needed. Use attachment_id when reading extracted attachment text. Respect extraction_warning; missing or imperfect extraction does not mean the underlying file contains no relevant information.
