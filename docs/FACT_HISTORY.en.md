@@ -4,6 +4,8 @@
 
 ## Automatic extraction
 
+A chat card can retain grounded fact candidates even when the main item list is empty. In that case the generated search terms are discarded. At validation and retrieval the system checks the source turn for conditions and retractions, and the sentence containing the quote for negations and questions. These Russian and English patterns may miss an implicit qualifier or suppress an unrelated fact. Check the original turn before relying on a candidate.
+
 The API model that creates each chat card also proposes facts. New requests follow the current card model settings. Extraction requires no separate local LLM. Quote validation and search over saved facts run locally.
 
 Call brain_search with `{"query":"Atlas","mode":"question","limit":8,"discover_facts":true}` or GET /api/search?q=Atlas&discover_facts=true. This opt-in response can expose additional personal details within retrieved conversations. Avoid secrets in URLs. Inspect subject, field, value, origin and evidence in fact_candidates.candidates. Check partial. Up to 24 examples from the first eight hits are returned. Use the resulting key, for example `Atlas / owner`, in a separate fact query. When both features are requested, known_on also limits candidates by message date. Only history uses as_of.

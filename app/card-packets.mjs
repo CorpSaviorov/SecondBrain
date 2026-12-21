@@ -28,7 +28,7 @@ export function freezeSource(source,version){
 function windowPacket(s,range,index,total){return {schema:'canonical-review-packet-v1',source_id:s.source_id,revision:s.revision,source_kind:s.source_kind,path:s.path,sha256:s.sha256,total_chars:s.total_chars,part_index:index,total_parts:total,start_char:range.start_char,end_char:range.end_char,text:s.text.slice(range.start_char,range.end_char),units:s.units.filter(u=>u.start<range.end_char&&u.end>range.start_char).map(u=>({...u,clipped_start:Math.max(u.start,range.start_char),clipped_end:Math.min(u.end,range.end_char)}))};}
 export function reviewPacket(s,index){const p=windowPacket(s,s.ranges[index],index,s.ranges.length);p.plan_sha256=s.plan_sha256;p.allowed_item_kinds=Object.fromEntries(Object.entries(roles).filter(([kind,role])=>s.source_kind==='chat'?['user','assistant'].includes(role):s.source_kind==='note'?role==='note':role==='email'));p.output_contract={disposition:'card | no-useful-content | needs-manual-review',title:'Краткий заголовок',questions:['до 5 вопросов'],keywords:['до 20 терминов'],items:[{kind:s.source_kind==='note'?'note_statement':s.source_kind==='email'?'source_statement':'user_goal',text:'до 400 символов; сохраняй атрибуцию',evidence:[{unit_id:'идентификатор из units',role:'точная роль',quote:'буквальная уникальная цитата 6–500 символов'}]}],uncertainties:['до 5 неопределённостей']};
  if(s.source_kind==='chat'&&p.units.some(u=>u.role==='user')){
-  p.output_contract.facts='До 6 явно установленных пользователем фактов из любых тем. Для каждого укажи subject (проект или объект), field (короткое стабильное имя свойства, например database, budget, owner, region, deadline), value, kind (assert — утверждение, change — смена, correct — поправка), unit_id, quote (точная уникальная цитата 6–240 символов, содержащая subject и value дословно). Пропусти вопросы, отрицания, чужие слова, планы, догадки. Если нет фактов, верни [].';
+  p.output_contract.facts='До 6 подтверждённых фактов из реплик user о любых темах. Прочти сообщение целиком. Исключи вопросы, условия, отрицания, отвергнутые варианты, планы, догадки, цитаты и советы ассистента, даже если можно вырезать утвердительный фрагмент. При смене или поправке укажи последнее принятое значение. subject — только точное имя объекта без родовых слов. field — короткое имя свойства на английском, например database, owner, region, budget, deadline. value — минимальная дословная величина с единицей или имя. Не меняй падеж, регистр, язык. kind — assert, change или correct. unit_id — реплика user. quote — уникальный непрерывный фрагмент этой реплики 6–240 символов, содержащий subject и value буквально. Проверь оба вхождения. Если есть факты, верни disposition card и заполни items с доказательствами. Если нет фактов, facts = [].';
  }
  return p;}
 function meta(v){return {title:str(v.title,200,'title'),questions:list(v.questions,5,200,'questions'),keywords:list(v.keywords,20,60,'keywords'),uncertainties:list(v.uncertainties||[],5,240,'uncertainties')};}
@@ -68,16 +68,17 @@ export function locateQuote(window,quote){
  return {start:w.st[i],end:w.en[i+q.length-1],normalized:true};
 }
 export function validateReview(v,s,index,{previousFailures=0}={}){
- // A review with no items is an empty review whatever disposition Luna chose: generated questions/keywords without
- // verified items are dropped (never indexed), and an empty title gets a neutral placeholder.
+ const p=reviewPacket(s,index);
+ // Check proposals before normalizing an itemless response. Never index its generated terms.
+ const facts=cardFacts(v,p,s.text);
  if(v&&Array.isArray(v.items)&&!v.items.length&&['card','no-useful-content'].includes(v.disposition))v={...v,disposition:'no-useful-content',questions:[],keywords:[],title:typeof v.title==='string'&&v.title.trim()?v.title:'Без полезных пунктов'};
  // 2026-11-19: in a long source split into parts, «nothing here can be verified» for ONE part (e.g. a chat window that
  // refers to a call whose text is elsewhere) is an empty part, not a blocker for the whole source. Luna's reason stays
  // in uncertainties. A whole-source request for manual review, or one with items, still goes to the owner.
  if(v&&v.disposition==='needs-manual-review'&&s&&!s.full&&Array.isArray(v.items)&&!v.items.length)v={...v,disposition:'no-useful-content',questions:[],keywords:[],title:typeof v.title==='string'&&v.title.trim()?v.title:'Без проверяемых пунктов',manual_part:true};
- const p=reviewPacket(s,index),fields=meta(v);if(!['card','no-useful-content','needs-manual-review'].includes(v.disposition)||!Array.isArray(v.items)||v.items.length>8)throw Error('Неизвестный результат обработки');
+ const fields=meta(v);if(!['card','no-useful-content','needs-manual-review'].includes(v.disposition)||!Array.isArray(v.items)||v.items.length>8)throw Error('Неизвестный результат обработки');
  if(v.disposition==='needs-manual-review')return {manual:true,reason:'Luna запросила ручную проверку'+(fields.uncertainties.length?': '+fields.uncertainties.slice(0,2).join(' '):'')};
- if(!v.items.length){if(v.disposition!=='no-useful-content'||fields.questions.length||fields.keywords.length)throw Error('Пустой обзор не может добавлять поисковые термины');if(previousFailures&&!v.manual_part)throw Error('Пустой обзор после ошибки проверки требует ручного решения');}
+ if(!v.items.length){if(v.disposition!=='no-useful-content'||fields.questions.length||fields.keywords.length)throw Error('Пустой обзор не может добавлять поисковые термины');if(previousFailures&&!v.manual_part&&!facts.length)throw Error('Пустой обзор после ошибки проверки требует ручного решения');}
  else if(v.disposition!=='card')throw Error('Пункты несовместимы с пустым обзором');
  const rejected=[];const items=v.items.flatMap((item,itemIndex)=>{try{
   const expected=roles[item.kind];if(!expected)throw Error('Неизвестный тип пункта: '+String(item.kind).slice(0,60));if((s.source_kind==='note'&&expected!=='note')||(s.source_kind==='chat'&&!['user','assistant'].includes(expected))||(s.source_kind==='email'&&expected!=='email'))throw Error('Нельзя менять автора утверждения');
@@ -92,8 +93,8 @@ export function validateReview(v,s,index,{previousFailures=0}={}){
   return [{kind:item.kind,text:str(item.text,400,'item'),evidence}];
  }catch(e){rejected.push({item_index:itemIndex,reason:e.message});return [];}});
  if(v.items.length&&!items.length)throw Error(rejected[0]?.reason||'Нет подтверждённых пунктов');
- const facts=cardFacts(v,p);
- const full=s.full;return {card:{schema:full?'source-card-v1':'source-card-part-v1',reviewer:'gpt-6-luna',source_kind:s.source_kind,path:s.path,sha256:s.sha256,revision:s.revision,coverage:full?'full-saved-markdown':'source-part',...(!full?{plan_sha256:s.plan_sha256,part_index:index,total_parts:s.ranges.length,start_char:p.start_char,end_char:p.end_char}:{}),total_chars:s.total_chars,reviewed_chars:p.end_char-p.start_char,...fields,items,...(facts.length?{facts}:{}),...(rejected.length?{validation:{status:'verified-with-omissions',rejected_items:rejected.length,errors:rejected}}:{}),summary:items.slice(0,3).map(i=>i.text).join(' '),empty_review:!items.length,evidence_format:'canonical-message-transcript-v1'}};
+
+ const full=s.full;return {card:{schema:full?'source-card-v1':'source-card-part-v1',reviewer:'gpt-6-luna',source_kind:s.source_kind,path:s.path,sha256:s.sha256,revision:s.revision,coverage:full?'full-saved-markdown':'source-part',...(!full?{plan_sha256:s.plan_sha256,part_index:index,total_parts:s.ranges.length,start_char:p.start_char,end_char:p.end_char}:{}),total_chars:s.total_chars,reviewed_chars:p.end_char-p.start_char,...fields,items,...(facts.length?{facts}:{}),...(rejected.length?{validation:{status:'verified-with-omissions',rejected_items:rejected.length,errors:rejected}}:{}),summary:items.slice(0,3).map(i=>i.text).join(' '),empty_review:!items.length&&!facts.length,evidence_format:'canonical-message-transcript-v1'}};
 }
 // Reuse validated part cards of a previous revision only for byte-identical leading windows:
 // same prefix text up to the window end, same range, same clipped units. Every quote is re-checked

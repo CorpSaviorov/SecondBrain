@@ -99,3 +99,43 @@ test('new employer replaces the old one only on an explicit transition',t=>{
  assert.equal(read().status,'review');
  assert.equal(read().value,null);
 });
+
+test('rejects cropped conditions and denials even outside the proposed quote',t=>{
+ const {add}=setup(t);
+ for(const [text,fragment,value] of [
+  ['Если одобрят заявку, бюджет Vega составит 100 EUR.','бюджет Vega составит 100 EUR','100 EUR'],
+  ['We ruled out PostgreSQL for Vega.','PostgreSQL for Vega','PostgreSQL'],
+  ['Vega uses Amber only if approved.','Vega uses Amber','Amber'],
+  ['Vega uses Amber?','Vega uses Amber','Amber'],
+  ['Отказались от Redis для Vega.','Redis для Vega','Redis'],
+  ["We didn't choose Amber for Vega.",'Amber for Vega','Amber'],
+  ['Vega uses Amber. That was rejected.','Vega uses Amber','Amber']
+ ]){
+  assert.deepEqual(cardFacts({disposition:'card',facts:[{...candidate,quote:fragment,value}]},add(text).packet),[],text);
+ }
+});
+test('facts require an affirmative card and must not bypass failed evidence checks',t=>{
+ const {add}=setup(t),{snap}=add(quote);
+ const v={title:'Vega',items:[],questions:[],keywords:[],facts:[candidate],disposition:'card'};
+ assert.equal(validateReview(v,snap,0).card.facts?.length,1);
+ assert.equal(validateReview({...v,disposition:'no-useful-content'},snap,0).card.facts,undefined);
+ assert.ok(validateReview({...v,disposition:'needs-manual-review'},snap,0).manual);
+ assert.equal(validateReview({...v,facts:[{...candidate,value:'Red'}]},snap,0).card.empty_review,true);
+ assert.throws(()=>validateReview({...v,items:[{kind:'accepted_decision',text:'Value',evidence:[]}]},snap,0));
+});
+
+test('checks context in other windows and stored cards without suppressing independent questions',t=>{
+ const {add,store,discover,find}=setup(t);
+ const {snap}=add('Не будем спорить. '+quote+' Когда релиз?');
+ const response={title:'Vega',items:[],questions:[],keywords:[],facts:[candidate],disposition:'card'};
+ assert.equal(validateReview(response,snap,0).card.facts.length,1);
+ const long=add('Если одобрят заявку, '+'обсуждаем '.repeat(1400)+' '+quote);
+ assert.ok(long.snap.ranges.length>1);
+ assert.equal(validateReview(response,long.snap,long.snap.ranges.length-1).card.facts,undefined);
+ const row=add('Если дадут разрешение,\nЗа проект Vega отвечает Анна.');
+ const proposal={...candidate,field:'owner',value:'Анна',quote:'За проект Vega отвечает Анна.',message_id:'u'};
+ const card=validateReview({...response,facts:[]},row.snap,0).card;
+ store.attachCards(row.id,row.revision,[{key:'full',payload:{...card,facts:[proposal]},reviewed_at:'2025-01-04'}],card.sha256);
+ assert.deepEqual(discover(),[]);
+ assert.equal(factHistory(store,{fact:'Vega / owner'},find()).value,null);
+});

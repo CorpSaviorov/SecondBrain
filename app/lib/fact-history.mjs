@@ -1,7 +1,7 @@
 import {turns,quote} from './dialogue-evidence.mjs';
 import {dateMillis} from './ranking.mjs';
 import {mask} from './secrets.mjs';
-import {sentences,localFact,proposals,keyFor,quotedContext} from './fact-extraction.mjs';
+import {sentences,localFact,proposals,keyFor,quotedContext,uncertainStatement,hasReservation} from './fact-extraction.mjs';
 
 const day=ms=>new Date(ms+10800000).toISOString().slice(0,10);
 function date(value){
@@ -78,7 +78,7 @@ export function factHistory(store,options,hits){
   const dialogue=[...turns(JSON.parse(row.messages))];
   for(const message of dialogue){
    if(message.role!=='user')continue;
-   const quoted=quotedContext(message.content);
+   const quoted=quotedContext(message.content),reserved=hasReservation(message.content);
    for(const turn of sentences(message)){
     const ms=dateMillis(turn.time);
     if(ms!==null&&day(ms)>known_on)continue;
@@ -110,7 +110,7 @@ export function factHistory(store,options,hits){
     if(quoted){
      flag('quoted_context');continue;
     }
-    if(parsed.invalid){flag('ambiguous_statement');continue;}
+    if(parsed.invalid||reserved||uncertainStatement(turn.content)){flag('ambiguous_statement');continue;}
     if(ms===null||parsed.from&&dateMillis(parsed.from)===null){flag('missing_or_invalid_time');continue;}
     if(events.length===24){warnings.add('event_limit');break;}
     events.push({kind:parsed.kind,value:parsed.value,valid_from:parsed.from||day(ms),explicit_date:Boolean(parsed.from),

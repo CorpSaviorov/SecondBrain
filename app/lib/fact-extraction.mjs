@@ -28,6 +28,25 @@ function selfFact(line,correct){
   invalid:!token.test(value)||risky.test(line)||/\b(?:probably|usually|sometimes|either)\b/iu.test(value)};
 }
 const risky=/(?<!\p{L})(?:нет|не|если|может|возможно|наверное|планируем|предлагаю|цитата|пример|not|never|if|maybe|might|could|would|example|quote|suggest|instead of)(?!\p{L})|[?？«»"“”\x60]|^\s*>/iu;
+// Context may be omitted from a perfectly literal substring, including across a window boundary.
+const reservation=/(?<!\p{L})(?:если|при условии|в случае|if|unless|provided\s+that|pending approval|subject to|отказал(?:ись|ся|ась)\s+от|отклонили|отвергли|отменили|исключили|отклон[её]н[аоы]?|передумал[аи]?|это не так|неверно|не решено|не утверждено|не подтвердили|не подтверждено|это не решение|rul(?:e|ed|ing)\s+out|reject(?:ed)?|declined|denied|cancelled|canceled|excluded|discarded|no decision|not true|not decided|not approved|not final|not confirmed|changed my mind)(?!\p{L})/iu;
+const qualified=/(?<!\p{L})(?:assuming|no|cannot|[a-z]+n['’]t|против|нельзя|лишь при|при одобрении|предположим)(?!\p{L})/iu;
+export const hasReservation=text=>reservation.test(text);
+export const uncertainStatement=text=>risky.test(text)||qualified.test(text)||reservation.test(text);
+// Scope ordinary negations and questions to the sentence containing the evidence.
+// Also check the rest of the turn for a condition or retraction of that statement.
+function unsafeEvidence(text,quote){
+ if(quotedContext(text)||reservation.test(text))return true;
+ const at=text.indexOf(quote);
+ if(at<0||text.indexOf(quote,at+1)>=0)return true;
+ const boundary=/[.!?？](?=\s|$)/gu;
+ let start=0,end=text.length;
+ for(const mark of text.matchAll(boundary)){
+  if(mark.index<at)start=mark.index+1;
+  else if(mark.index>=at+quote.length-1){end=mark.index+1;break;}
+ }
+ return uncertainStatement(text.slice(start,end));
+}
 const patterns=[
  ['database','assert',/^(?:для проекта|по проекту) (.+?) (?:мы )?(?:выбрали|решили использовать|остановились на) (.+)$/iu],
  ['database','assert',/^we chose (.+?) for (.+)$/iu,true],
@@ -112,14 +131,16 @@ function grounded(f,text){
  const boundary=s=>new RegExp('(?<![\\p{L}\\p{N}_])'+s.replace(/[.*+?^{}$()|[\]\\]/g,'\\$&')+'(?![\\p{L}\\p{N}_])','u');
  return at>=0&&text.indexOf(f.quote,at+1)<0&&boundary(f.subject).test(f.quote)&&boundary(f.value).test(f.quote);
 }
-export function cardFacts(output,packet){
- if(packet.source_kind!=='chat'||!Array.isArray(output.facts)||output.disposition!=='card')return [];
+export function cardFacts(output,packet,transcript){
+ if(packet.source_kind!=='chat'||!Array.isArray(output?.facts)||output?.disposition!=='card')return [];
  const result=[];
  for(const f of output.facts.slice(0,6)){
   const unit=packet.units.find(u=>u.id===f?.unit_id&&u.role==='user');
   if(!unit)continue;
   const text=packet.text.slice(unit.clipped_start-packet.start_char,unit.clipped_end-packet.start_char);
-  if(!grounded(f,text)||risky.test(f.quote)||quotedContext(text))continue;
+  if(!grounded(f,text))continue;
+  const full=transcript?.slice(unit.start,unit.end)??text;
+  if(unsafeEvidence(full,f.quote))continue;
   const {subject,field,value,kind,quote}=f;
   result.push({subject,field,value,kind,quote,message_id:unit.message_id});
  }
@@ -135,7 +156,7 @@ export function proposals(store,hit,dialogue){
   if(!Array.isArray(card.facts)||card.revision!==hit.revision)continue;
   for(const f of card.facts.slice(0,6)){
    const turn=byId.get(f?.message_id);
-   if(!turn||!grounded(f,turn.content)||risky.test(f.quote)||quotedContext(turn.content))continue;
+   if(!turn||!grounded(f,turn.content)||unsafeEvidence(turn.content,f.quote))continue;
    candidates.push({subject:f.subject,field:f.field,value:f.value,kind:f.kind,origin:'card',status:'review',
     evidence:{id:hit.id,revision:hit.revision,message_id:turn.id,role:'user',time:turn.time,
      offset:turn.offset+turn.content.indexOf(f.quote),quote:f.quote}});
@@ -163,10 +184,10 @@ export function discoverFacts(store,hits,{known_on}={}){
   scanned++;
   const dialogue=[...turns(JSON.parse(row.messages))];
   for(const t of dialogue.slice().reverse()){
-   if(t.role!=='user'||!visible(t.time)||quotedContext(t.content))continue;
+   if(t.role!=='user'||!visible(t.time)||quotedContext(t.content)||hasReservation(t.content))continue;
    for(const part of sentences(t)){
     const f=localFact(part.content)??reportCandidate(part.content);
-    if(!f||f.invalid)continue;
+    if(!f||f.invalid||uncertainStatement(part.content))continue;
     add({subject:f.subject,field:f.field,kind:f.kind,value:f.value,origin:'local',status:f.status||'candidate',
      evidence:{id:hit.id,revision:hit.revision,message_id:t.id,role:t.role,time:t.time,offset:part.offset,quote:part.content}});
     if(candidates.length>24)break;

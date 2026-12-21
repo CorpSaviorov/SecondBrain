@@ -161,3 +161,22 @@ test('a first citation failure is retried automatically by the second-opinion mo
 test('provider outage keeps the record queued, pauses 15 minutes after repeated failures, then resumes by itself',async()=>{let down=true,t=Date.now();const f=fixture({clock:()=>t,reply:p=>{if(down)throw Error('connect failed');return answer(p);}});const a=f.s.ingest(source('net'));
  await f.w.run();await f.w.run();const st=f.w.status();assert.equal(st.counts['needs-review']||0,0);assert.equal(st.counts.waiting,1);assert.match(st.blocked_reason||'',/недоступен по сети/);
  assert.equal((await f.w.run()).blocked,true);t+=16*60000;down=false;const r=await f.w.run();assert.equal(r.changed_cards,1);assert.ok(f.s.detail(a.id).card);f.s.close();});
+
+test('fact-only card survives the worker without promoting generated search terms',async t=>{
+ const {discoverFacts}=await import('./lib/fact-extraction.mjs');
+ const f=fixture({reply:p=>{
+  const r=answer(p),q=r.items[0].evidence[0];
+  return {...r,items:[],facts:[{kind:'assert',subject:'Vega',field:'palette',value:'Amber',unit_id:q.unit_id,quote:q.quote}]};
+ }});
+ t.after(()=>f.s.close());
+ const {id}=f.s.ingest(source('palette','Vega uses Amber.'));
+ await f.w.run();
+ const card=f.s.detail(id).card;
+ assert.equal(card?.empty_review,false);
+ assert.deepEqual(card.items,[]);
+ assert.deepEqual(card.keywords,[]);
+ assert.deepEqual(card.questions,[]);
+ assert.equal(discoverFacts(f.s,f.s.search('Vega')).candidates[0].value,'Amber');
+ assert.equal(f.w.status().counts.complete,1);
+ assert.equal(f.calls(),1);
+});
