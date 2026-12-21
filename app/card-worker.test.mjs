@@ -23,12 +23,21 @@ test('one existing card request extracts grounded candidates and updates on the 
   return r;
  }});
  t.after(()=>f.s.close());
+ const sent=[],transport=f.p.fetch;
+ f.p.fetch=(url,options)=>{
+  sent.push(JSON.parse(options.body).model);
+  return transport(url,options);
+ };
  for(const [i,value] of ['синюю','белую'].entries()){
-  f.s.ingest(source('branding','Для Vega утвердили '+value+' палитру.'));
+  const model='fixture-card-'+i;
+  f.p.save({model,input_usd_per_million:1,output_usd_per_million:1});
+  const {id}=f.s.ingest(source('branding','Для Vega утвердили '+value+' палитру.'));
   assert.equal((await f.w.run()).changed_cards,1);
-  assert.equal(f.calls(),i+1);
+  assert.equal(sent[i],model);
+  assert.equal(f.s.detail(id).card.reviewer,model);
   const found=discoverFacts(f.s,f.s.search('Vega'));
   assert.deepEqual(found.candidates.map(c=>c.value),[value]);
+  assert.equal(f.calls(),i+1);
  }
 });
 test('separate worker instances share one lock and cannot charge concurrently',async()=>{

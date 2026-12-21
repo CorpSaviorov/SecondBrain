@@ -4,6 +4,8 @@
 
 ## Automatic extraction
 
+The API model that creates each chat card also proposes facts. New requests follow the current card model settings. Extraction requires no separate local LLM. Quote validation and search over saved facts run locally.
+
 Call brain_search with `{"query":"Atlas","mode":"question","limit":8,"discover_facts":true}` or GET /api/search?q=Atlas&discover_facts=true. This opt-in response can expose additional personal details within retrieved conversations. Avoid secrets in URLs. Inspect subject, field, value, origin and evidence in fact_candidates.candidates. Check partial. Up to 24 examples from the first eight hits are returned. Use the resulting key, for example `Atlas / owner`, in a separate fact query. When both features are requested, known_on also limits candidates by message date. Only history uses as_of.
 
 Local rules scan current user turns sentence by sentence at retrieval. They cover selected English and Russian expressions for database, budget, deadline, owner, region and personal attributes such as `self / city`, `self / employer`, `self / occupation`, `self / name` and `self / favorite color`. A report of an activity, purchase, education or preference requires source review and cannot replace a profile value. Wording and date coverage are limited.
