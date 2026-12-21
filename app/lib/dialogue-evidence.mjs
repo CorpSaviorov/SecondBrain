@@ -3,7 +3,7 @@ import {parseQuery} from './query.mjs';
 import {isContentTerm} from './search.mjs';
 
 // One representation for MCP excerpts and brain_get_record offsets. Only visible turns count.
-function* turns(messages){
+export function* turns(messages){
  let offset=0;
  for(const {id,role,time,text} of messages){
   if(role!=='user'&&role!=='assistant')continue;
@@ -19,7 +19,7 @@ export function dialogueText(messages){
  return [...turns(messages)].map(m=>m.header+m.content).join('\n\n');
 }
 
-function quote(m,anchor){
+export function quote(m,anchor){
  const start=Math.max(0,anchor-80);
  let from=start,to=Math.min(m.content.length,start+240);
  // Avoid splitting UTF-16 surrogate pairs at a window boundary.

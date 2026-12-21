@@ -41,6 +41,17 @@ Question mode allows partial matches. Double-quoted phrases are required. The se
 
 For paraphrases or translation, try [optional local retrieval](docs/SEMANTIC.en.md) with `hybrid` or `semantic`. Check `search_mode` and `semantic_status`. A `semantic_window` excerpt may lack the answer.
 
+To check a verbatim user statement, repeat `brain_search` with `{"query":"Atlas","mode":"question","limit":8,"claim":"We chose SQLite for Atlas"}`. Use a broad query to catch changes of decision. HTTP `GET /api/search` uses `q` for the query. URLs may be logged. Keep secrets out of requests. Omitting `claim` preserves the old response format.
+
+Supply a single line of 6–240 UTF-16 units. Matching compares whole turns case-sensitively, ignoring surrounding whitespace and a final period. Read `claim_check.status`.
+
+- `user_quote` establishes wording in a user turn. Truth, execution of a promise and current validity need separate checks.
+- `review` indicates a partial match or a reason to inspect context. Check `warnings` and `evidence`. The heuristic flags include `partial_turn`, `other_wording` and `correction`.
+- `assistant_only` means the exact turn came from the assistant. Never attribute it to the user.
+- `insufficient` means there is insufficient evidence of this wording. Expand the search or disclose the gap.
+
+Only current chat revisions with message arrays up to 2 MiB in the first eight returned hits are checked. See `scanned` for the actual count. Cards, attachments, emails and notes cannot establish the owner's words here. Other decisions may exist beyond this page. Evidence includes one example per kind. Use `brain_get_record` with `id` and `offset`, compare `revision`, context, speaker and time. Report conflicting versions without automatically accepting the newest one. No extra inference is needed.
+
 Try Russian and Latin names and synonyms. Use up to three alternatives separated by " || ". The default is three results. The limit may be 1–8. Optional provider, since and ranking (balanced, recent, relevance) narrow or reorder results. Check dates before treating a record as current. Results may include summaries and relevant card items. Search also indexes attachment text.
 
 In question mode the MCP tool returns up to two chat excerpts from user or assistant messages. Each excerpt carries role, message_id, quote (up to 240 UTF-16 units), offset and clipped. Pass the record id and the excerpt offset to brain_get_record. Compare the revision in both responses and search again if it changed. Offsets refer to the displayed dialogue. Title-only or card-only hits and message arrays above 2 MiB may have no excerpts. For attachments use attachment_id.

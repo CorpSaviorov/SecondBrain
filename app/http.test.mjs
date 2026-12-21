@@ -58,6 +58,18 @@ test('direct capture → SQLite → BM25 → bounded MCP; repeats do not duplica
   assert.equal(rest.search_mode,'indexed-bm25-question');
   assert.equal(rest.evidence_status,'candidates_only');
   assert.equal(rest.results[0].id,'chatgpt:fixture');
+  assert.equal(rest.claim_check,undefined);
+  assert.equal(sr.claim_check,undefined);
+  const claim='Вопрос о рефакторинге TypeScript.';
+  const readCheck=async()=>JSON.parse((await post('/mcp',{jsonrpc:'2.0',id:33,method:'tools/call',params:{name:'brain_search',arguments:{query,mode:'question',claim}}})).result.content[0].text).claim_check;
+  assert.equal((await readCheck()).status,'review'); // A substring of a longer turn.
+  const message={...packet.data.messages[0],content:{parts:[claim]}};
+  await post('/api/ingest',{...packet,data:{...packet.data,conversation_id:'single',messages:[message]}});
+  const checked=await readCheck();
+  assert.equal(checked.status,'review'); // The other chat contains a related but distinct turn.
+  assert.ok(checked.evidence.some(e=>e.id==='chatgpt:single'&&e.kind==='user'&&e.quote===claim));
+  const viaHttp=await(await fetch(url+'/api/search?'+new URLSearchParams({q:query,mode:'question',claim}))).json();
+  assert.deepEqual(viaHttp.claim_check,checked);
   const port=new URL(url).port,raw=(path,headers,method='GET',body)=>new Promise((ok,bad)=>{const r=http.request({host:'127.0.0.1',port,path,method,headers},res=>{res.resume();res.on('end',()=>ok(res));});r.on('error',bad);if(body)r.write(body);r.end();});
   assert.equal((await raw('/api/stats',{Host:'evil.example'})).statusCode,403);
   assert.equal((await raw('/api/processing/run',{Origin:'https://evil.example','Content-Type':'text/plain'},'POST','{}')).statusCode,403);
