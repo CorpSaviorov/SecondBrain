@@ -14,14 +14,14 @@ export class ModelProvider{
  }
  config(){return {...defaults,...JSON.parse(this.store.db.prepare('SELECT payload FROM model_config WHERE id=?').get('active').payload)};}
  key(){return fs.existsSync(this.keyPath)?fs.readFileSync(this.keyPath,'utf8').trim():null;}
- status(){const config=this.config(),used=this.store.db.prepare('SELECT coalesce(sum(coalesce(charged,reserved)),0) n FROM model_usage WHERE month=?').get(month()).n;return {config,key_saved:Boolean(this.key()),month:month(),accounted_usd:used,remaining_usd:Math.max(0,config.monthly_limit_usd-used),tariff_confirmed:Boolean(billingRates(config)),automatic_processing_active:config.automatic&&Boolean(this.key())&&Boolean(billingRates(config))&&Boolean(config.model)&&used<config.monthly_limit_usd,reasoning_verified:Boolean(this.store.db.prepare("SELECT 1 FROM brain_meta WHERE key=?").get('reasoning-verified:'+config.model+':'+config.protocol+':'+config.reasoning_effort))};}
+ status(){const config=this.config(),used=this.store.db.prepare('SELECT coalesce(sum(coalesce(charged,reserved)),0) n FROM model_usage WHERE month=?').get(month()).n;return {config,key_saved:Boolean(this.key()),month:month(),accounted_usd:used,remaining_usd:config.monthly_limit_usd===null?null:Math.max(0,config.monthly_limit_usd-used),tariff_confirmed:Boolean(billingRates(config)),automatic_processing_active:config.automatic&&Boolean(this.key())&&Boolean(billingRates(config))&&Boolean(config.model)&&(config.monthly_limit_usd===null||used<config.monthly_limit_usd),reasoning_verified:Boolean(this.store.db.prepare("SELECT 1 FROM brain_meta WHERE key=?").get('reasoning-verified:'+config.model+':'+config.protocol+':'+config.reasoning_effort))};}
  save(input){
   const c={...this.config()};for(const key of Object.keys(defaults))if(input[key]!==undefined)c[key]=input[key];
   let u;try{u=new URL(c.base_url);}catch{throw Error('Проверьте адрес API');}const local=/^(localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname);if(!(u.protocol==='https:'||(u.protocol==='http:'&&local))||u.username||u.password||u.search||u.hash)throw Error('Нужен HTTPS-адрес API (или http://localhost для локальной модели) без ключа в адресной строке');c.base_url=c.base_url.replace(/\/$/,'');
   if(typeof c.provider!=='string'||!/^[a-z0-9._-]{1,40}$/i.test(c.provider))throw Error('Проверьте название провайдера');
   if(typeof c.model!=='string'||!c.model.trim()||c.model.length>120)throw Error('Укажите идентификатор модели');
   if(!['responses','chat-completions'].includes(c.protocol)||!['default','low','medium','high'].includes(c.reasoning_effort))throw Error('Неподдерживаемый формат или уровень рассуждений');
-  if(!Number.isFinite(c.monthly_limit_usd)||c.monthly_limit_usd<=0||c.monthly_limit_usd>1000)throw Error('Нужен положительный месячный лимит');
+  if(c.monthly_limit_usd!==null&&(!Number.isFinite(c.monthly_limit_usd)||c.monthly_limit_usd<=0))throw Error('Нужен положительный месячный лимит');
   for(const key of ['input_usd_per_million','output_usd_per_million'])if(c[key]!==null&&(!Number.isFinite(c[key])||c[key]<0))throw Error('Проверьте стоимость за миллион токенов');
   if(!Array.isArray(c.extra_models)||c.extra_models.length>3||c.extra_models.some(m=>typeof m!=='string'||!m.trim()||m.length>120||m===c.model))throw Error('Проверьте дополнительные модели');
   if(typeof c.automatic!=='boolean')throw Error('Проверьте переключатель обработки');
@@ -53,7 +53,7 @@ export class ModelProvider{
   if(!Number.isInteger(maxTokens)||maxTokens<32||maxTokens>8192||JSON.stringify(packet).length>20000)throw Error('Пакет или лимит ответа превышает допустимый размер');
   const c=this.config(),rates=billingRates(c);if(!rates)throw Error('Платная обработка выключена: сначала подтвердите тариф для учёта месячного лимита');
   const m=model||c.model,request=this.requestBody(packet,{maxTokens,model:m,task}),inputUpperBound=Buffer.byteLength(JSON.stringify(request.body),'utf8')+256,reserved=(inputUpperBound*rates.input+maxTokens*rates.output)/1e6,id=randomUUID();
-  this.store.transaction(()=>{if(this.status().remaining_usd<reserved)throw Error('Месячный лимит исчерпан. Источник остаётся в очереди.');this.store.db.prepare('INSERT INTO model_usage VALUES(?,?,?,?,?,?,?,?)').run(id,month(),m,'reserved',reserved,null,null,new Date().toISOString());});
+  this.store.transaction(()=>{const remaining=this.status().remaining_usd;if(remaining!==null&&remaining<reserved)throw Error('Месячный лимит исчерпан. Источник остаётся в очереди.');this.store.db.prepare('INSERT INTO model_usage VALUES(?,?,?,?,?,?,?,?)').run(id,month(),m,'reserved',reserved,null,null,new Date().toISOString());});
   try{
    onReserved(id);const r=await this.remote(request.endpoint,request.body),usage=r.usage||{},input=usage.input_tokens??usage.prompt_tokens,output=usage.output_tokens??usage.completion_tokens;
    const charged=chargeUsage(usage,rates,reserved);

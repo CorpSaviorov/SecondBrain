@@ -12,7 +12,8 @@ export class RecordViews{
  CREATE TABLE IF NOT EXISTS record_annotations(source_id TEXT PRIMARY KEY,note TEXT NOT NULL,pinned INTEGER NOT NULL,version INTEGER NOT NULL,base_revision TEXT NOT NULL,updated_at TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS record_annotation_history(source_id TEXT NOT NULL,version INTEGER NOT NULL,note TEXT NOT NULL,pinned INTEGER NOT NULL,base_revision TEXT NOT NULL,updated_at TEXT NOT NULL,PRIMARY KEY(source_id,version));`);}
  source(id){return this.store.db.prepare('SELECT * FROM sources WHERE id=?').get(id);}
- group(d){return projectGroup(d,this.store.db.prepare('SELECT * FROM project_assignments WHERE source_id=?').get(d.id),this.autoMap().get(d.id)||null);}
+ group(d){const g=this.originalGroup(d);return this.atlas?.group(g)??g;}
+ originalGroup(d){return projectGroup(d,this.store.db.prepare('SELECT * FROM project_assignments WHERE source_id=?').get(d.id),this.autoMap().get(d.id)||null);}
  // 2026-11-27 automatic projects: record id → project chosen by Luna. A name counts as a project when it is one of the
  // projects that already exist (known) or when at least AUTO_MIN records got it; doubtful (low) answers are ignored.
  // Re-read at most once a second, and only when the table changed.
@@ -61,7 +62,7 @@ export class RecordViews{
  projects(){return this.cached('projects',()=>this.buildProjects());}
  buildProjects(){const groups=new Map(),reviewed=new Set(this.store.db.prepare('SELECT DISTINCT c.source_id id FROM cards c JOIN sources s ON s.id=c.source_id AND s.revision=c.revision').all().map(r=>r.id));for(const d of this.filtered()){const p=this.group(d);if(!groups.has(p.id))groups.set(p.id,{...p,count:0,reviewed:0,auto:0});const g=groups.get(p.id);g.count++;if(reviewed.has(d.id))g.reviewed++;if(p.basis==='auto')g.auto++;}return [...groups.values()].sort((a,b)=>b.count-a.count);}
  // Data version for caches: changes when sources, cards, links or manual project assignments change.
- fingerprint(){const db=this.store.db;return JSON.stringify([db.prepare('SELECT count(*) n,max(captured_at) c,total(length) l FROM sources').get(),db.prepare('SELECT count(*) n,max(reviewed_at) r FROM cards').get(),db.prepare('SELECT count(*) n FROM links').get(),db.prepare("SELECT count(*) n,group_concat(source_id||'='||project_id) p FROM project_assignments").get(),db.prepare('SELECT count(*) n,max(assigned_at) a FROM auto_projects').get()]);}
+ fingerprint(){const db=this.store.db;return JSON.stringify([this.atlas?.signature,db.prepare('SELECT count(*) n,max(captured_at) c,total(length) l FROM sources').get(),db.prepare('SELECT count(*) n,max(reviewed_at) r FROM cards').get(),db.prepare('SELECT count(*) n FROM links').get(),db.prepare("SELECT count(*) n,group_concat(source_id||'='||project_id) p FROM project_assignments").get(),db.prepare('SELECT count(*) n,max(assigned_at) a FROM auto_projects').get()]);}
  // Neighbours from the full logical graph (links + meaning), built once per data version. Opening a record used to run a
  // full BM25 search for "related" on every click (~0.7 s); now it is a map lookup.
  neighbours(){return this.cached('neighbours',()=>{

@@ -1,0 +1,34 @@
+.atlas {font-size:14px;line-height:1.55;min-width:0;color:var(--text);padding-bottom:50px;overflow-wrap:anywhere}
+.atlas .at-row {display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:10px 0}
+.atlas .at-row>* {min-width:0;max-width:100%}
+.atlas .at-fill {flex:1 1 210px}
+.atlas .at-panel {background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px 22px;margin:12px 0}
+.atlas .at-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(345px,100%),1fr));gap:12px;align-items:start}
+.atlas .at-grid .at-panel {margin:0}
+.atlas h2 {font-size:19px;margin:0 0 8px;letter-spacing:-.03em}
+.atlas p {margin:6px 0 12px}
+.atlas .at-sub {font-size:13px;color:var(--muted)}
+.atlas :is(select,input,textarea,.at-button){color:inherit;background:var(--raised);border:1px solid var(--line-strong);font:inherit;border-radius:10px;padding:8px 11px;max-width:100%;height:auto}
+.atlas .at-button {cursor:pointer;line-height:1.4;white-space:normal;text-align:left}
+.atlas .at-button:hover {border-color:var(--accent)}
+.atlas .at-active,.atlas .at-primary {color:var(--on-accent);background:var(--accent);border-color:transparent;font-weight:600}
+.atlas .at-tabs {padding-bottom:12px;border-bottom:1px solid var(--line);margin:0 0 20px;gap:5px}
+.atlas .at-tabs .at-button:not(.at-active){background:transparent;border-color:transparent;color:var(--muted)}
+.atlas .at-tabs .at-button:hover {background:var(--hover);color:var(--text)}
+.atlas .at-source {display:block;text-align:left;font-size:13px;color:var(--muted);background:none;border:none;padding:4px 0;cursor:pointer;white-space:normal}
+.atlas .at-source:hover {color:var(--accent)}
+.atlas .at-dot {color:var(--accent);font-weight:600}
+.atlas details {padding:12px 0;border-top:1px solid var(--line)}
+.atlas summary{cursor:pointer;font-weight:550}
+.atlas blockquote{margin:12px 0;border-left:2px solid var(--accent);padding:3px 14px;white-space:pre-line}
+.atlas .at-bar{background:var(--raised);overflow:hidden;border-radius:10px;flex:1;min-width:35px}
+.atlas .at-bar i {display:block;height:9px;background:var(--accent);border-radius:10px}
+.atlas svg.at-map {width:100%;display:block;max-height:470px}
+.at-map g[role=button]{cursor:pointer}
+.at-map g[role=button]:is(:focus,:hover) rect{stroke:var(--accent);stroke-width:2px}
+.atlas .at-form {display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.atlas .at-form>* {min-width:0}
+.atlas .at-form select {width:100%;display:block;margin:6px 0}
+.atlas .at-click {cursor:pointer}
+.atlas .at-button:disabled {opacity:.55;cursor:progress}
+@media(max-width:680px){.atlas .at-panel{padding:14px}.atlas .at-form{grid-template-columns:1fr}.atlas .at-button{font-size:13px;padding:8px}.atlas .at-tabs{gap:2px}}

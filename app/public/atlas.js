@@ -1,0 +1,163 @@
+const esc=value=>String(value??'').replace(/[<>"'&]/g,c=>'&#'+c.charCodeAt(0)+';');
+const fields={city:'Город',name:'Имя',employer:'Компания',occupation:'Профессия',preference:'Предпочтения',activity:'Занятия',owner:'Ответственный',budget:'Бюджет',database:'База данных'};
+const labels={superseded:'История',call:'Тема разговора',person:'Человек',company:'Компания',product:'Проект',profile:'Профиль',fact:'Решение',skill:'Навык',promise:'Обещание',done:'Выполнено',cancelled:'Отменено',dismissed:'Ошибка распознавания',confirmed:'Подтверждено',difference:'Разные значения',duplicate:'Похожие проекты',progress:'Обучение'};
+const tabs={projects:'Порядок',map:'Карта связей',facts:'Факты',profile:'Профиль',ask:'Спросить',events:'События',progress:'Мой прогресс',queue:'Обработка'};
+const button=(text,action,id='',style='')=>`<button type="button" class="at-button ${style}" data-at="${action}" data-id="${esc(id)}">${esc(text)}</button>`;
+const option=(id,label,pick)=>`<option value="${esc(id)}" ${id===pick?'selected':''}>${esc(label)}</option>`;
+const source=r=>`<button class="at-source" data-at="source" data-id="${esc(r.id)}">↗ ${esc([r.date?.slice(0,10),r.project,r.title].filter(Boolean).join(' · '))}</button>`;
+const panel=(title,body)=>`<div class="at-panel"><h2>${esc(title)}</h2>${body}</div>`;
+const empty=message=>`<p class="at-sub">${esc(message)}</p>`;
+const quote=r=>`<blockquote>${esc(r.quote)}</blockquote>${source(r)}`;
+const fresh=p=>!p.flags.read&&!(p.flags.until>Date.now());
+const format=r=>[r.subject==='self'?'Я':r.subject,fields[r.field]||r.field,r.value].filter(Boolean).join(' · ');
+const mention=r=>['person','product','company'].includes(r.type);
+const clean=s=>s.toLowerCase().replace(/[^\p{L}\d]+/gu,'');
+export function mountAtlas({api,toast,openRecord,refresh}){
+ let data,page,root,tab='projects',filter='',focus='',query='',mode='local',answer,child='',parent='',start=0,selection='',busy=false;
+ const setBadge=(id,n)=>{const b=document.getElementById(id);if(b){b.textContent=n||'';b.hidden=!n;}};
+ const badges=()=>{setBadge('atlas-new',data.promises.filter(fresh).length);setBadge('atlas-news',data.alerts.filter(x=>!x.seen).length);};
+ const post=(action,params={})=>api('/api/atlas/action',{action,...params});
+ async function load(view){
+  page=view;root=document.getElementById(view+'-view');
+  if(!data)root.innerHTML=empty('Собираю связи…');
+  data=await api('/api/atlas');badges();render();
+ }
+ async function counters(){
+  try{
+   const count=await fetch('/api/atlas/badges').then(r=>r.json());
+   setBadge('atlas-new',count.promises);setBadge('atlas-news',count.events);
+  }catch{}
+ }
+ setTimeout(counters,1800);setInterval(counters,60000);
+ const projectName=id=>data.projects.find(x=>x.id===id)?.label;
+ const name=id=>projectName(id)||data.rows.find(x=>x.uid===id)?.subject||'Источник изменён';
+ const linkList=projects=>data.links.filter(l=>Boolean(projectName(l.child))===projects).map(l=>`<div class="at-row"><span class="at-fill">${esc(name(l.child))} ${l.kind==='merge'?'→':'внутри'} ${esc(name(l.parent))}</span>${button('Отменить','unlink',l.child)}</div>`).join('');
+ function projects(){
+  const p=data.projects,from=p.find(x=>x.id===child),to=p.find(x=>x.id===parent);
+  const select=(id,pick)=>`<select aria-label="${id==='child'?'Исходный проект':'Целевой проект'}" id="at-${id}"><option value="">Выбери проект</option>${p.map(x=>option(x.id,x.label+' · '+x.count,pick)).join('')}</select>`;
+  const twins=p.filter((x,i)=>p.some((y,j)=>j>i&&clean(x.label)===clean(y.label)));
+  const tree=(pid='',depth=0)=>p.filter(x=>(data.links.find(l=>l.child===x.id)?.parent||'')===pid).map(x=>`<div style="padding-left:${depth?14:0}px"><details><summary>${esc(x.label)} <span class="at-sub">· ${x.count} ${data.links.find(l=>l.child===x.id)?.kind==='merge'?' · объединён':''}</span></summary>${x.examples.map(source).join('')}${button('Выбрать','choose',x.id)}</details>${tree(x.id,depth+1)}</div>`).join('');
+  return panel('Объединить или вложить',empty('Объединение меняет группировку в «Проектах». Вложенность видна в дереве ниже. Все исходные записи и ручные назначения сохраняются.')+
+   `<div class="at-form"><label>Исходный проект${select('child',child)}${from?.examples.map(source).join('')||''}</label><label>Целевой проект${select('parent',parent)}${to?.examples.map(source).join('')||''}</label></div>`+
+   (from&&to&&child!==parent?`<div class="at-row">${button('Объединить под именем «'+to.label+'»','merge','','at-primary')}${button('Вложить как подпроект','parent')}</div>`:'')+linkList(true))+
+   `<div class="at-grid">${panel('Дерево проектов · '+p.length,tree()||empty('Проекты не найдены'))}${panel('Проверить совпадения',empty('Одинаковые названия и тексты — повод сверить источники. Автоматического удаления нет.')+twins.map(x=>button(x.label,'choose',x.id)).join('')+`<p>Групп с одинаковым содержимым · ${data.duplicates.length}</p>`+data.duplicates.map(g=>`<details><summary>${esc(g[0].title)} · ${g.length}</summary>${g.map(source).join('')}</details>`).join(''))}</div>`;
+ }
+ function card(r){
+  const flags=r.flags,state=flags.state||'open',is=r.type==='promise';
+  const actions=is?(state==='open'?button('Выполнено','done',r.uid)+button('Отложить на день','snooze',r.uid)+button('Отменено','cancelled',r.uid):button('Вернуть','open',r.uid)):(state==='open'?button('Подтвердить','confirmed',r.uid):button('Вернуть на проверку','open',r.uid));
+  return panel(is?r.quote:format(r),`<p class="at-sub">${is&&fresh(r)?'<span class="at-dot">● Новое · </span>':''}${esc(labels[r.type])} · ${flags.until>Date.now()?'Отложено':esc(labels[state]||'Проверить')} · ${r.origin==='card'?'Карточка':r.origin==='luna'?'Luna':r.origin==='transcript'?'Расшифровка':'Локально'}</p>${is?source(r):quote(r)}<div class="at-row">${is&&fresh(r)?button('Прочитано','read',r.uid,'at-primary'):''}${actions}${state!=='dismissed'?button('Это ошибка','dismissed',r.uid):''}${mention(r)?button('Связи','focus',r.uid):''}</div>`);
+ }
+ function promises(){
+  const active=data.promises.filter(x=>(x.flags.state||'open')==='open').sort((a,b)=>Number(fresh(b))-Number(fresh(a)));
+  return empty('Возможные обещания из твоих сообщений. Уведомление исчезает при открытии источника или отметке «Прочитано».')+
+   (active.map(card).join('')||panel('Нет открытых обещаний',''))+
+   `<details><summary>Завершённые и отклонённые · ${data.promises.length-active.length}</summary>${data.promises.filter(x=>!active.includes(x)).map(card).join('')}</details>`;
+ }
+ function facts(){
+  const rows=data.rows.filter(x=>(tab==='profile'?x.type==='profile':x.type!=='profile')&&(!selection||x.type===selection)&&clean(format(x)+' '+x.project+' '+x.quote).includes(clean(filter)));
+  return empty(tab==='profile'?'В общий профиль попадут только подтверждённые тобой сведения. Изменения можно отменить.':'Каждая запись опирается на конкретную реплику. Совпадение имени не объединяет людей.')+
+   `<form id="at-filter" class="at-row"><input class="at-fill" name="q" value="${esc(filter)}" placeholder="По словам, человеку или проекту" aria-label="Поиск по фактам">${tab==='facts'?'<select name="type" aria-label="Тип записи">'+option('','Все типы')+['person','company','product','fact','skill','call'].map(t=>option(t,labels[t],selection)).join('')+'</select>':''}<button class="at-button">Найти</button>${rows.length}</form><div class="at-grid">${rows.slice(start,start+40).map(card).join('')||empty('Пока нет подходящих записей')}</div><div class="at-row">${start?button('Назад','prev'):''}${rows.length>start+40?button('Дальше','next'):''}</div>`;
+ }
+ function graph(){
+  const all=data.rows.filter(r=>r.flags.state!=='dismissed'),entities=all.filter(mention);
+  const r=all.find(x=>x.uid===focus)||entities[0]||all[0];
+  if(!r)return empty('Связи появятся по мере обработки переписок.');
+  focus=r.uid;
+  const family=all.filter(x=>x.identity===r.identity),ids=new Set(family.map(x=>x.id));
+  const neighbors=[...family.filter(x=>x.uid!==focus),...all.filter(x=>x.identity!==r.identity&&ids.has(x.id)),...all.filter(x=>!ids.has(x.id)&&x.projectId===r.projectId&&r.projectId.startsWith('project:'))];
+  const title=x=>x.subject==='self'||x.type==='call'?fields[x.field]||x.field:x.subject;
+  const node=(x,a,b,main=false)=>`<g role="button" tabindex="0" data-at="focus" data-id="${x.uid}" transform="translate(${a} ${b})"><title>${esc(format(x))}</title><rect x="-76" y="-25" width="152" height="50" rx="12" fill="var(--${main?'accent':'raised'})" stroke="var(--line-strong)"/><text text-anchor="middle" fill="var(--${main?'on-accent':'text'})" font-size="13" y="-3">${esc(title(x).slice(0,17))}</text><text text-anchor="middle" fill="var(--${main?'on-accent':'muted'})" font-size="11" y="13">${main?labels[r.type]:x.identity===r.identity?'Связаны вручную':ids.has(x.id)?'Общая запись':'Общий проект'}</text></g>`;
+  const mobile=innerWidth<680;
+  const nodes=neighbors.slice(0,8).map((x,i)=>{
+   const side=neighbors.slice(0,8).filter((_,j)=>j%2===i%2).length;
+   return [x,i%2?460:80,155+78*(Math.floor(i/2)-(side-1)/2)];
+  });
+  const pick=x=>[title(x),x.project,x.date,x.title.slice(0,43)].join(' · ');
+  const peers=entities.filter(x=>x.type===r.type&&x.identity!==r.identity).sort((a,b)=>Number(clean(b.subject)===clean(r.subject))-Number(clean(a.subject)===clean(r.subject)));
+  return panel('Карта упоминаний',`<select id="at-focus" aria-label="Центр карты">${all.map(x=>option(x.uid,pick(x),focus)).join('')}</select>${nodes.length?mobile?`<div class="at-row">`+nodes.map(([x])=>button(title(x)+' · '+(x.identity===r.identity?'связаны вручную':ids.has(x.id)?'общая запись':'общий проект'),'focus',x.uid)).join('')+'</div>':`<svg class="at-map" viewBox="0 0 540 310">${nodes.map(([,a,b])=>`<path d="M270 155 L${a} ${b}" stroke="var(--line-strong)" stroke-width="2"/>`).join('')}${node(r,270,155,true)}${nodes.map(n=>node(...n)).join('')}</svg>`:empty('Других связанных упоминаний пока нет.')}${quote(r)}`+empty('Линия показывает общую запись, проект или твоё подтверждение. Выбери узел для перехода.'))+
+  (peers.length?panel('Проверить личность или название',`<select id="at-peer" aria-label="Второе упоминание"><option value="">Сравнить с другим упоминанием</option>${peers.map(x=>option(x.uid,pick(x))).join('')}</select><div id="at-compare"></div>`):'')+linkList(false)+
+   `<details><summary>Все соседние записи · ${neighbors.length}</summary>${neighbors.map(x=>button(pick(x),'focus',x.uid)).join(' ')}</details>`;
+ }
+
+ function ask(){
+  return panel('Спросить у памяти',`<form id="at-ask"><textarea rows="3" style="width:100%" required maxlength="600" name="query" aria-label="Вопрос" placeholder="Например, что мы решили по кабинету?">${esc(query)}</textarea><div class="at-row"><select name="mode" aria-label="Режим">${option('local','Локальный поиск',mode)}${option('semantic','По смыслу · API',mode)}${option('research','Исследование · API',mode)}</select><button class="at-button at-primary" ${busy?'disabled':''}>${busy?'Ищу…':'Спросить'}</button></div></form>`+empty('Поиск по смыслу отправляет модели вопрос для подбора формулировок. Исследование дополнительно отправляет найденные отрывки для анализа. Локальный режим работает без API.'))+
+   (answer?panel('Ход поиска',empty(answer.queries.join(' → '))+answer.warnings.map(empty).join('')+
+    answer.findings.map(f=>`<p>${esc(f.interpretation)}</p>${quote({...answer.sources[f.index],quote:f.quote})}`).join('')+
+    (answer.mode==='research'&&!answer.findings.length?empty('Подкреплённых цитатами выводов нет. Ниже результаты поиска.'):''))+
+    panel('Контекст',answer.context.evidence.map(quote).join('')+empty(answer.context.warning))+
+    panel('Источники · '+answer.sources.length,answer.sources.map(x=>quote({...x,quote:x.excerpt})).join('')):'');
+ }
+ function events(){
+  return panel('Показывать события',['duplicate','difference','progress','call'].map(t=>`<label class="at-row"><input type="checkbox" data-mute="${t}" ${data.muted.includes(t)?'':'checked'}>${esc(labels[t])}</label>`).join(''))+
+   (data.alerts.map(x=>panel(x.text,x.refs.map(r=>r.quote?quote(r):source(r)).join('')+(x.seen?empty('Прочитано'):button('Прочитано','seen',x.uid)))).join('')||empty('Новых совпадений нет.'));
+ }
+ function progress(){
+  const peak=Math.max(1,...data.stats.map(g=>g.count)),skills=data.rows.filter(x=>x.type==='skill'&&x.flags.state!=='dismissed');
+  const talks=data.rows.filter(x=>x.type==='call'&&x.flags.state!=='dismissed');
+  const themes=[...new Set(talks.map(x=>x.field))];
+  const calls=themes.map(t=>{
+   const g=talks.filter(x=>x.field===t);
+   return '<details><summary>'+esc(t)+' · '+g.length+'</summary>'+g.map(quote).join('')+'</details>';
+  }).join('');
+  return (calls?panel('Темы в расшифровках',empty('По одному примеру на тему из каждого разговора. Роль говорящего нужно сверить. Числа отражают упоминания, включая обучающие записи.')+calls):'')+panel('Обучение · '+skills.length,skills.map(quote).join('')||empty('Личных сообщений об освоенных навыках пока нет.'))+
+   panel('Активность по месяцам',empty('Высота показателей зависит от полноты архива. Число записей само по себе не измеряет уровень навыка.')+data.stats.map(g=>`<details><summary><span class="at-row">${esc(g.month)} <span class="at-bar"><i style="width:${100*g.count/peak}%"></i></span> ${g.count}</span></summary>${g.projects.map(x=>source({...x,title:x.name+' · '+x.count+' записей'})).join('')}</details>`).join(''));
+ }
+ function queue(){
+  const s=data.status;
+  return panel('Локальный индекс',`<p>${s.indexed} из ${s.total} записей · ${s.items} наблюдений</p>`)+
+   panel('Разбор переписок через API',`<p>Обработано пакетов · ${s.done} из ${s.parts} · Ожидают карточек ${s.waiting}</p><p class="at-sub">${s.working?'Запрос выполняется':s.enabled?'Автообработка включена':'На паузе'} · В очередь попадают фразы владельца из переписок с карточками. Пропускаются цитаты, условия и распознанные секреты. Статус оплаты доступен в настройках.</p>${s.error?empty(s.error):''}<div class="at-row">${button(s.enabled?'Приостановить':'Включить API','archive')}${button('Обновить','reload')}</div>`);
+ }
+ function render(){
+  const views={projects,map:graph,facts,profile:facts,ask,events,progress,queue};
+  root.innerHTML=page==='promises'?promises():`<div class="at-row at-tabs">${Object.entries(tabs).map(([k,v])=>button(v,'tab',k,k===tab?'at-active':'')).join('')}</div>${views[tab]()}`;
+  root.onclick=async e=>{
+   const el=e.target.closest('[data-at]');if(!el)return;
+   const {at,id}=el.dataset;
+   try{
+    if(at==='source'){
+     if(page==='promises'){
+      const uid=el.closest('.at-panel')?.querySelector('[data-at=read]')?.dataset.id;
+      if(uid)await post('read',{uid});
+      await load(page);
+     }
+     return await openRecord(id);
+    }
+    if(at==='tab'){tab=id;start=0;filter='';selection='';return render();}
+    if(at==='focus'){focus=id;tab='map';return render();}
+    if(at==='choose'){child=id;parent='';render();root.scrollIntoView({block:'start'});return;}
+    if(at==='prev'||at==='next'){start+=at==='prev'?-40:40;render();root.scrollIntoView({block:'start'});return;}
+    el.disabled=true;
+    if(at==='merge'||at==='parent'||at==='connect'){
+     const a=at==='connect'?focus:child,b=at==='connect'?id:parent;
+     if(!confirm((at==='parent'?'Вложить':'Связать')+' «'+name(a)+'» и «'+name(b)+'»? Оригиналы сохранятся.'))return;
+     await post('link',{child:a,parent:b,kind:at==='parent'?'parent':'merge'});child='';parent='';await refresh();
+    }else if(at==='unlink'){await post('unlink',{child:id});await refresh();}
+    else if(at==='archive')await post(at,{value:!data.status.enabled});
+    else if(['read','seen','snooze'].includes(at))await post(at,{uid:id});
+    else if(at!=='reload')await post('state',{uid:id,value:at});
+    await load(page);
+   }catch(e){toast(e.message);}finally{el.disabled=false;}
+  };
+  root.onkeydown=e=>{if(e.key==='Enter'&&e.target.matches('g[data-at]'))e.target.dispatchEvent(new MouseEvent('click',{bubbles:true}));};
+  root.onchange=async e=>{
+   const {id,value,dataset,checked}=e.target;
+   try{
+    if(id==='at-peer'){
+     const x=data.rows.find(r=>r.uid===value);root.querySelector('#at-compare').innerHTML=x?quote(x)+button('Подтверждаю совпадение','connect',x.uid):'';return;
+    }
+    if(dataset.mute){
+     await post('mute',{value:checked?data.muted.filter(x=>x!==dataset.mute):[...data.muted,dataset.mute]});return load(page);
+    }
+    if(id==='at-focus')focus=value;else if(id==='at-child')child=value;else if(id==='at-parent')parent=value;else return;render();
+   }catch(e){toast(e.message);}
+  };
+  root.onsubmit=async e=>{
+   e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
+   if(e.target.id==='at-filter'){filter=f.q;selection=f.type||'';start=0;return render();}
+   if(busy)return;
+   query=f.query;mode=f.mode;busy=true;answer=null;render();
+   try{answer=await api('/api/atlas/ask',{query,mode});}catch(e){toast(e.message);}finally{busy=false;render();}
+  };
+ }
+ return load;
+}

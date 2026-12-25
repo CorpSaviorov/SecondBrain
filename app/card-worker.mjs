@@ -146,7 +146,7 @@ export class CardWorker{
   if(connector)return Boolean(connector.enabled);const rows=this.store.db.prepare('SELECT enabled,config,id FROM source_connectors WHERE provider=?').all(d.provider);if(!rows.length)return true;
   const owners=rows.filter(r=>(JSON.parse(r.config).account||'personal')===d.account||r.id===d.account);return owners.length?owners.some(r=>r.enabled):rows.some(r=>r.enabled);
  }
- gate(){if(this.hold&&this.now()<this.hold.until)return this.hold.reason;const p=this.provider.status();if(!p.config.model)return 'Укажите модель в настройках';if(!p.key_saved)return 'Сохраните API-ключ модели';if(!p.tariff_confirmed)return 'Нужны подтверждённые тарифы входных и выходных токенов';if(p.remaining_usd<=0)return 'Месячный лимит исчерпан';return null;}
+ gate(){if(this.hold&&this.now()<this.hold.until)return this.hold.reason;const p=this.provider.status();if(!p.config.model)return 'Укажите модель в настройках';if(!p.key_saved)return 'Сохраните API-ключ модели';if(!p.tariff_confirmed)return 'Нужны подтверждённые тарифы входных и выходных токенов';if(p.remaining_usd!==null&&p.remaining_usd<=0)return 'Месячный лимит исчерпан';return null;}
  status(){
   const counts=Object.fromEntries(this.store.db.prepare('SELECT status,count(*) count FROM processing_queue GROUP BY status').all().map(r=>[r.status,r.count]));
   const last=this.store.db.prepare('SELECT * FROM processing_runs ORDER BY started_at DESC LIMIT 1').get()||null,lock=this.store.db.prepare("SELECT owner,expires FROM processing_lock WHERE id='single'").get(),enabled=this.provider.config().automatic;

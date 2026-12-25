@@ -162,6 +162,16 @@ export function proposals(store,hit,dialogue){
      offset:turn.offset+turn.content.indexOf(f.quote),quote:f.quote}});
   }
  }
+ if(store.db.prepare("SELECT 1 FROM sqlite_master WHERE name='atlas_items'").get()){
+  for(const row of store.db.prepare("SELECT i.json FROM atlas_items i LEFT JOIN atlas_flags f USING(uid) WHERE i.id=? AND i.rev=? AND json_extract(i.json,'$.type')='fact' AND json_extract(i.json,'$.origin')='luna' AND coalesce(json_extract(f.json,'$.state'),'')<>'dismissed'").all(hit.id,hit.revision)){
+   const f={...JSON.parse(row.json),kind:'assert'};
+   const matches=dialogue.filter(t=>t.role==='user'&&t.content.includes(f.quote));
+   const t=matches[0];
+   if(matches.length!==1||!grounded(f,t.content)||unsafeEvidence(t.content,f.quote))continue;
+   candidates.push({subject:f.subject,field:f.field,value:f.value,kind:f.kind,origin:'archive',status:'review',
+    evidence:{id:hit.id,revision:hit.revision,message_id:t.id,role:'user',time:t.time,offset:t.offset+t.content.indexOf(f.quote),quote:f.quote}});
+  }
+ }
  return candidates;
 }
 
