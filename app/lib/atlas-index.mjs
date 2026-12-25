@@ -67,7 +67,8 @@ export class Index{
  status(){
   const d=this.db.prepare(`SELECT count(*) AS [indexed],(SELECT count(*) FROM sources) total,coalesce(sum(parts),0) parts,coalesce(sum(done),0) done,
    (SELECT count(*) FROM atlas_items) items,coalesce(sum(CASE WHEN parts>done AND NOT EXISTS(SELECT 1 FROM cards c WHERE c.source_id=atlas_docs.id AND c.revision=atlas_docs.rev AND (card_key='full' OR card_key LIKE 'part:%')) THEN parts-done ELSE 0 END),0) waiting FROM atlas_docs`).get();
-  return {...d,enabled:this.pref('archive')==='on',working:!!this.active,error:this.error||'',retry:this.coolUntil||0};
+  const eligible=d.parts-d.waiting;
+  return {...d,eligible,enabled:this.pref('archive')==='on',working:!!this.active,error:this.error||'',retry:this.coolUntil||0};
  }
  async advance(){
   if(this.active||this.closed||this.pref('archive')!=='on'||this.coolUntil>Date.now())return;

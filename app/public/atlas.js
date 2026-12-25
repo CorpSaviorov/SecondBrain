@@ -1,3 +1,4 @@
+import {coach,choices} from './atlas-coach.js';
 const esc=value=>String(value??'').replace(/[<>"'&]/g,c=>'&#'+c.charCodeAt(0)+';');
 const fields={city:'Город',name:'Имя',employer:'Компания',occupation:'Профессия',preference:'Предпочтения',activity:'Занятия',owner:'Ответственный',budget:'Бюджет',database:'База данных'};
 const labels={superseded:'История',call:'Тема разговора',person:'Человек',company:'Компания',product:'Проект',profile:'Профиль',fact:'Решение',skill:'Навык',promise:'Обещание',done:'Выполнено',cancelled:'Отменено',dismissed:'Ошибка распознавания',confirmed:'Подтверждено',difference:'Разные значения',duplicate:'Похожие проекты',progress:'Обучение'};
@@ -99,13 +100,13 @@ export function mountAtlas({api,toast,openRecord,refresh}){
    const g=talks.filter(x=>x.field===t);
    return '<details><summary>'+esc(t)+' · '+g.length+'</summary>'+g.map(quote).join('')+'</details>';
   }).join('');
-  return (calls?panel('Темы в расшифровках',empty('По одному примеру на тему из каждого разговора. Роль говорящего нужно сверить. Числа отражают упоминания, включая обучающие записи.')+calls):'')+panel('Обучение · '+skills.length,skills.map(quote).join('')||empty('Личных сообщений об освоенных навыках пока нет.'))+
+  return coach(data.calls||[],{esc,empty,source,button,panel})+(calls?panel('Темы в расшифровках',empty('По одному примеру на тему из каждого разговора. Роль говорящего нужно сверить. Числа отражают упоминания, включая обучающие записи.')+calls):'')+panel('Обучение · '+skills.length,skills.map(quote).join('')||empty('Личных сообщений об освоенных навыках пока нет.'))+
    panel('Активность по месяцам',empty('Высота показателей зависит от полноты архива. Число записей само по себе не измеряет уровень навыка.')+data.stats.map(g=>`<details><summary><span class="at-row">${esc(g.month)} <span class="at-bar"><i style="width:${100*g.count/peak}%"></i></span> ${g.count}</span></summary>${g.projects.map(x=>source({...x,title:x.name+' · '+x.count+' записей'})).join('')}</details>`).join(''));
  }
  function queue(){
   const s=data.status;
   return panel('Локальный индекс',`<p>${s.indexed} из ${s.total} записей · ${s.items} наблюдений</p>`)+
-   panel('Разбор переписок через API',`<p>Обработано пакетов · ${s.done} из ${s.parts} · Ожидают карточек ${s.waiting}</p><p class="at-sub">${s.working?'Запрос выполняется':s.enabled?'Автообработка включена':'На паузе'} · В очередь попадают фразы владельца из переписок с карточками. Пропускаются цитаты, условия и распознанные секреты. Статус оплаты доступен в настройках.</p>${s.error?empty(s.error):''}<div class="at-row">${button(s.enabled?'Приостановить':'Включить API','archive')}${button('Обновить','reload')}</div>`);
+   panel('Разбор переписок через API',`<p>Готово пакетов · ${s.done} из ${s.eligible} доступных</p><div class="at-bar"><i style="width:${100*s.done/Math.max(1,s.eligible)}%"></i></div><p>Без карточки, вне обработки · ${s.waiting}</p><p class="at-sub">${s.working?'Запрос выполняется':s.enabled?'Автообработка включена':'На паузе'} · В очередь попадают фразы владельца из переписок с карточками. Пропускаются цитаты, условия и распознанные секреты. Статус оплаты доступен в настройках.</p>${s.error?empty(s.error):''}<div class="at-row">${button(s.enabled?'Приостановить':'Включить API','archive')}${button('Обновить','reload')}</div>`);
  }
  function render(){
   const views={projects,map:graph,facts,profile:facts,ask,events,progress,queue};
@@ -114,6 +115,11 @@ export function mountAtlas({api,toast,openRecord,refresh}){
    const el=e.target.closest('[data-at]');if(!el)return;
    const {at,id}=el.dataset;
    try{
+    if(at==='speaker'){
+     el.parentElement.innerHTML=choices(await post('speaker',{uid:id}),id,esc);
+     return;
+    }
+    if(at==='role'){await post('speaker',{uid:id,child:el.dataset.rev,value:el.dataset.role});return await load(page);}
     if(at==='source'){
      if(page==='promises'){
       const uid=el.closest('.at-panel')?.querySelector('[data-at=read]')?.dataset.id;
@@ -159,5 +165,14 @@ export function mountAtlas({api,toast,openRecord,refresh}){
    try{answer=await api('/api/atlas/ask',{query,mode});}catch(e){toast(e.message);}finally{busy=false;render();}
   };
  }
+ setInterval(async()=>{
+  if(document.hidden||tab!=='queue'||page!=='atlas'||root?.hidden)return;
+  try{
+   const status=await fetch('/api/atlas/status').then(r=>r.json());
+   if(tab==='queue'&&page==='atlas'&&data&&!root.hidden&&status.indexed!==undefined&&!root.contains(document.activeElement)){
+    data.status=status;render();
+   }
+  }catch{}
+ },12000);
  return load;
 }

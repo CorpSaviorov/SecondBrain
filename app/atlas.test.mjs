@@ -82,3 +82,17 @@ test('speaker promises remain attributed to the call and never enter personal in
  assert(rows.some(x=>x.type==='person'&&x.subject==='Иван'));
  assert(!rows.some(x=>x.type==='promise'));
 });
+
+test('coaching counts only the assigned speaker in the selected version',t=>{
+ const {s,a}=setup(t);
+ const body='[00:02] Спикер 1: Очень дорого.\n[00:06] Спикер 2: Что вам важно в итоге?\n[00:11] Спикер 1: Я пришлю список.';
+ const {id,revision}=s.ingest({provider:'obsidian',kind:'note',title:'Пример',external_id:'one',body,messages:[{role:'note',text:body,id:'n'}]});
+ while(a.step()){}
+ const req={action:'speaker',uid:id,child:revision};
+ assert.equal(a.act(req).options.length,2);
+ assert.throws(()=>a.act({...req,child:'old',value:'Спикер 1'}));
+ const m=a.act({...req,value:'Спикер 2'}).metrics;
+ assert.equal(m.clarified,1);assert.equal(m.needs,1);assert.equal(m.follow,0);
+ assert.equal(a.report().calls[0].metrics.count,1);
+ a.act({...req,value:''});assert(!a.report().calls[0].metrics);
+});

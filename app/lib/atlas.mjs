@@ -1,3 +1,4 @@
+import {speakers,measures} from './atlas-coach.mjs';
 import {Index} from './atlas-index.mjs';
 import {mask} from './secrets.mjs';
 import {key,hash,obj} from './atlas-extract.mjs';
@@ -50,7 +51,7 @@ export class Atlas extends Index{
     const g=projects.get(p.id);g.count++;
     if(g.examples.length<3)g.examples.push({id:d.id,title:d.title.slice(0,100)});
    }
-   docs.set(d.id,{id:d.id,title:d.title.slice(0,150),date:d.source_date?.slice(0,10),projectId:p.id,project:p.label,provider:d.provider});
+   docs.set(d.id,{id:d.id,revision:d.revision,title:d.title.slice(0,150),date:d.source_date?.slice(0,10),projectId:p.id,project:p.label,provider:d.provider});
   }
   this.names=new Map([...projects].map(([id,p])=>[id,p.label]));
   for(const d of docs.values()){
@@ -68,13 +69,13 @@ export class Atlas extends Index{
  alerts(rows,projects){
   const events=[];
   for(const g of groups(projects,p=>key(p.label))){
-   if(g.length>1)events.push({type:'duplicate',text:'Похожие названия проектов · '+g.map(p=>p.label).join(' / '),refs:g.flatMap(p=>p.examples.slice(0,1))});
+   if(new Set(g.map(x=>this.root(x.id))).size>1)events.push({type:'duplicate',text:'Похожие названия проектов · '+g.map(p=>p.label).join(' / '),refs:g.flatMap(p=>p.examples.slice(0,1))});
   }
   for(const g of groups(rows.filter(x=>['fact','profile'].includes(x.type)&&x.flags.state!=='dismissed'),x=>JSON.stringify([x.type,x.type==='profile'?'':x.projectId,fold(x.subject),fold(x.field)]))){
    if(distinct(g.map(x=>fold(x.value||''))).length<2)continue;
    events.push({type:'difference',text:'Сверить значения · '+g[0].subject+' / '+g[0].field,refs:g.slice(0,12)});
   }
-  for(const g of groups(rows.filter(x=>x.type==='skill'),x=>x.date?.slice(0,7))){
+  for(const g of groups(rows.filter(x=>x.type==='skill'&&x.flags.state!=='dismissed'),x=>x.date?.slice(0,7))){
    events.push({type:'progress',text:'Записи об обучении · '+g[0].date.slice(0,7)+' · '+g.length,refs:g.slice(0,10)});
   }
   for(const g of groups(rows.filter(x=>x.type==='call'&&x.flags.state!=='dismissed'&&x.field!=='Следующий контакт'),x=>x.field)){
@@ -87,6 +88,18 @@ export class Atlas extends Index{
   return {promises:rows.filter(x=>x.type==='promise'&&!x.flags.read&&!(x.flags.until>Date.now())).length,
    events:this.alerts(rows,projects).filter(a=>!a.seen&&!muted.includes(a.type)).length};
  }
+ coach(id,role){
+  const r=this.db.prepare("SELECT v.body,s.revision FROM sources s JOIN versions v ON v.source_id=s.id AND s.revision=v.revision WHERE s.id=? AND s.kind='note'").get(id);
+  if(!r)throw Error('Источник не найден');
+  const turns=speakers(r.body||''),options=groups(turns,t=>t.speaker).map(g=>({label:g[0].speaker,quote:g[0].quote,count:g.length}));
+  const k=hash('role',id,r.revision);
+  if(role!==undefined){
+   if(role!==''&&!options.some(o=>o.label===role))throw Error('Неизвестный участник');
+   this.pref(k,role);
+  }
+  const me=this.pref(k);
+  return {options,me,revision:r.revision,metrics:me?measures(turns,me):null};
+ }
  report(){
   const {docs,projects}=this.docs(),rows=this.rows(),promises=rows.filter(x=>x.type==='promise');
   const links=[...this.links.values()];
@@ -96,9 +109,18 @@ export class Atlas extends Index{
   const stats=groups([...docs.values()].filter(d=>d.date),d=>d.date.slice(0,7)).map(g=>({
    month:g[0].date.slice(0,7),count:g.length,projects:groups(g,d=>d.projectId).sort((a,b)=>b.length-a.length).slice(0,4).map(x=>({name:x[0].project,count:x.length,id:x[0].id}))
   })).sort((a,b)=>b.month.localeCompare(a.month));
-  return {status:this.status(),projects,links,duplicates,rows:rows.filter(x=>x.type!=='promise'),promises,alerts,stats,muted};
+  const calls=groups(rows.filter(x=>x.origin==='transcript'&&x.flags.state!=='dismissed'),x=>x.id).map(g=>{
+   const d=docs.get(g[0].id),k=hash('role',d.id,d.revision);
+   return {...d,...(this.pref(k)?this.coach(d.id):{})};
+  });
+  return {status:this.status(),calls,projects,links,duplicates,rows:rows.filter(x=>x.type!=='promise'),promises,alerts,stats,muted};
  }
  act({action,uid,child,parent,kind,value}){
+  if(action==='speaker'){
+   if(!this.rows().some(x=>x.id===uid&&x.origin==='transcript'))throw Error('Нет расшифровки');
+   if(value!==undefined&&this.docs().docs.get(uid)?.revision!==child)throw Error('Источник изменился');
+   return this.coach(uid,value);
+  }
   if(action==='archive'){
    if(typeof value!=='boolean')throw Error('Укажите состояние');
    this.pref('archive',value?'on':'off');this.error='';this.coolUntil=0;
