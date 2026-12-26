@@ -131,3 +131,20 @@ test('connection state does not create links from unrelated subjects in a projec
  const lib=a.report().library;
  assert.equal(lib.names.length,2);assert.equal(lib.edges.length,0);
 });
+
+test('qualifiers, dates and lists are not part of an organisation name',()=>{
+ for(const tail of ['с мая','и Север','только временно','с понедельника','до 2028','уже год','и ООО','по пятницам']){
+  const target='СеверСтрой '+tail;
+  const r={...seed,quote:'Елена работает в '+target+'.'};
+  assert(!classify(r).edge);
+  assert(!edge(r,{relation:'works',target}));
+  assert(!classify(r,{ok:true,edge:{label:'работает в',to:target}}).edge);
+ }
+ for(const target of ['СеверСтрой','Север Групп','ООО Новый Берег','Север-Юг']){
+  const r={...seed,quote:'Елена работает в '+target+'.'};
+  assert.equal(classify(r).edge.to,target);
+ }
+ const dated={...seed,quote:'Елена работает в СеверСтрой с мая.'};
+ assert.equal(edge(dated,{relation:'works',target:'СеверСтрой'}).quote,dated.quote);
+ assert(!edge({...seed,role:'assistant'},{relation:'works',target:'СеверСтрой'}));
+});

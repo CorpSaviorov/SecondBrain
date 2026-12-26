@@ -74,7 +74,11 @@ const predicates={works:['работает в',/работает в|работа
 export function edge(r,check){
  const pred=Object.hasOwn(predicates,check?.relation)?predicates[check.relation]:null;
  const target=check?.target;
+ if(r.role!=='user'||r.origin==='transcript')return;
  if(!pred||typeof target!=='string'||target.length<2||target.length>80||!word(r.quote,target)||r.subject===target||placeholder.test(target))return;
+ // A date, a qualifier or a second object must not become part of the target.
+ if(/(?:^|\s)(?:и|или|либо|с|со|на|для|до|после|перед|по|от|через|в|во|уже|ещё|еще|только|сейчас|ранее|временно|теперь|пока|также|недавно|удалённо|удаленно|официально|сегодня|вчера|завтра)(?=\s|$)/iu.test(target))return;
+ if(check.relation==='works'&&!target.split(/\s+/).every(t=>/^\p{Lu}/u.test(t)))return;
  const a=anchored(r.quote,r.subject),b=anchored(r.quote,target);
  if(a<0||b<=a||a+r.subject.length>=b)return;
  const middle=r.quote.slice(a+r.subject.length,b).trim();
@@ -105,7 +109,10 @@ export function classify(r,check){
  const why=screen(r);
  const approved=why==='confirmed',visible=approved||why==='literal'||why==='mention'||why==='scoped'||why==='review'&&check?.ok===true;
  const status=approved?'owner':why==='literal'?'literal':why==='review'&&!check?'pending':why==='mention'?'mention':why==='scoped'?'document':visible?'reviewed':'raw';
- let relation=visible?(check?.edge||exactRelation(r)):undefined;
+ // Apply today's rules to saved reviews as well as new answers.
+ const cached=check?.ok&&check.edge;
+ const key=cached&&Object.keys(predicates).find(k=>predicates[k][0]===cached.label);
+ let relation=visible?(exactRelation(r)||(key?edge(r,{relation:key,target:cached.to}):undefined)):undefined;
  if(visible&&!relation&&r.origin==='transcript'&&r.type==='person'){
   const speaker=r.quote.match(/(?:Спикер \d+|Speaker \d+|Клиент|Менеджер)(?=:)/iu)?.[0];
   const prefix=r.quote.slice(0,anchored(r.quote,r.subject));
