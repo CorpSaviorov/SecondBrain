@@ -162,8 +162,8 @@ export function proposals(store,hit,dialogue){
      offset:turn.offset+turn.content.indexOf(f.quote),quote:f.quote}});
   }
  }
- if(store.db.prepare("SELECT 1 FROM sqlite_master WHERE name='atlas_items'").get()){
-  for(const row of store.db.prepare("SELECT i.json FROM atlas_items i LEFT JOIN atlas_flags f USING(uid) WHERE i.id=? AND i.rev=? AND json_extract(i.json,'$.type')='fact' AND json_extract(i.json,'$.origin')='luna' AND coalesce(json_extract(f.json,'$.state'),'')<>'dismissed'").all(hit.id,hit.revision)){
+ if(store.db.prepare("SELECT 1 FROM sqlite_master WHERE name='knowledge_reviews'").get()){
+  for(const row of store.db.prepare("SELECT i.json FROM atlas_items i LEFT JOIN atlas_flags f USING(uid) LEFT JOIN knowledge_reviews r ON r.uid=i.uid AND r.rev=i.rev WHERE (json_extract(r.check_json,'$.ok')=1 OR json_extract(f.json,'$.state')='confirmed') AND i.id=? AND i.rev=? AND json_extract(i.json,'$.type')='fact' AND json_extract(i.json,'$.origin')='luna' AND coalesce(json_extract(f.json,'$.state'),'')<>'dismissed'").all(hit.id,hit.revision)){
    const f={...JSON.parse(row.json),kind:'assert'};
    const matches=dialogue.filter(t=>t.role==='user'&&t.content.includes(f.quote));
    const t=matches[0];

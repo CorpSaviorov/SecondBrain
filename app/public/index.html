@@ -54,8 +54,10 @@
   <button class="nav" data-view="projects"><svg class="i"><use href="#i-projects"/></svg>Проекты</button>
   <button class="nav" data-view="records"><svg class="i"><use href="#i-records"/></svg>Записи<b id="nav-count">—</b></button>
   <hr>
-  <button class="nav" data-view="atlas"><svg class="i"><use href="#i-graph"/></svg>Связи и факты<b id="atlas-news"></b></button>
+  <button class="nav" data-view="atlas"><svg class="i"><use href="#i-graph"/></svg>Память</button>
   <button class="nav" data-view="promises"><svg class="i"><use href="#i-records"/></svg>Обещания<b id="atlas-new"></b></button>
+  <button class="nav" data-view="alerts"><svg class="i"><use href="#i-overview"/></svg>События<b id="atlas-news"></b></button>
+  <button class="nav" data-view="growth"><svg class="i"><use href="#i-graph"/></svg>Мой прогресс</button>
   <button class="nav" data-view="processing"><svg class="i"><use href="#i-processing"/></svg>Обработка<b id="nav-queue"></b></button>
   <button class="nav" data-view="connections"><svg class="i"><use href="#i-sources"/></svg>Источники</button>
   <button class="nav" data-view="model"><svg class="i"><use href="#i-settings"/></svg>Настройки</button>
@@ -84,6 +86,12 @@
   </div>
  </section>
 
+ <section id="alerts-view" class="view atlas" hidden></section>
+ <section id="growth-view" class="view atlas" hidden></section>
+ <section id="organize-view" class="view atlas" hidden></section>
+ <section id="reviewQueue-view" class="view atlas" hidden></section>
+ <section id="recall-view" class="view atlas" hidden></section>
+ <section id="relations-view" class="view atlas" hidden></section>
  <section id="atlas-view" class="view atlas" hidden></section>
  <section id="promises-view" class="view atlas" hidden></section>
  <section id="overview-view" class="view" hidden>
@@ -107,7 +115,7 @@
   </div>
  </section>
 
- <section id="graph-view" class="view" hidden>
+ <section id="graph-view" class="view" hidden><button class="btn nav" data-view="relations">Связи с цитатами</button>
   <div class="graph-toolbar">
    <form id="graph-search-form" class="search inline"><svg class="i"><use href="#i-search"/></svg><input id="graph-find" placeholder="Найти на графе" aria-label="Найти на графе"><small id="graph-find-result" role="status"></small></form>
    <div class="toolbar-right">
@@ -143,7 +151,7 @@
   <p class="hint">Связи логические: ссылки между заметками, близость по смыслу карточек и проекты-хабы. Наведите на точку, чтобы увидеть её соседей; перетащите — связанные записи потянутся следом. Клик по хабу открывает записи проекта.</p>
  </section>
 
- <section id="records-view" class="view" hidden>
+ <section id="records-view" class="view" hidden><button class="btn nav" data-view="recall">Спросить у памяти</button>
   <div class="section-bar">
    <h2 id="results-title">Записи</h2>
    <div id="active-filters" class="active-filters" aria-label="Активные фильтры"></div>
@@ -161,7 +169,7 @@
   <button id="more-records" class="btn more" hidden>Показать ещё</button>
  </section>
 
- <section id="projects-view" class="view" hidden><button class="btn nav" data-view="atlas">Навести порядок</button>
+ <section id="projects-view" class="view" hidden><button class="btn nav" data-view="organize">Навести порядок</button>
   <div id="auto-projects" class="panel auto-projects" aria-live="polite"></div>
   <div id="projects" class="project-grid"></div>
  </section>
@@ -177,7 +185,7 @@
   <p class="hint">Каждый источник включается отдельно. Отключение останавливает сбор, сохранённые записи остаются. Сбор идёт каждые 15 минут, пока приложение запущено.</p>
  </section>
 
- <section id="processing-view" class="view" hidden>
+ <section id="processing-view" class="view" hidden><button class="btn nav" data-view="reviewQueue">Проверка памяти</button>
   <div class="split">
    <div class="split-side">
     <article class="panel processor-panel">

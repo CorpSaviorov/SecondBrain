@@ -107,11 +107,16 @@ export class Index{
    else this.pref('archive','off');
   }finally{this.active=false;}
  }
+ async cycle(){
+  if(this.reviewTurn&&this.knowledge&&await this.knowledge.review()){this.reviewTurn=false;return;}
+  this.reviewTurn=true;
+  await this.advance();
+ }
  start(){
   const tick=()=>{
    if(this.closed)return;
    let more=false;
-   try{more=this.step();if(!more&&!this.active&&this.pref('archive')==='on'&&this.provider.status().automatic_processing_active)this.advance().catch(()=>this.error='Ошибка очереди');}
+   try{more=this.step();if(!more&&!this.active&&this.pref('archive')==='on'&&this.provider.status().automatic_processing_active)this.cycle().catch(()=>this.error='Ошибка очереди');}
    catch(e){this.error=mask(e.message).slice(0,170);}
    this.timer=setTimeout(tick,more?20:2400);this.timer.unref();
   };tick();

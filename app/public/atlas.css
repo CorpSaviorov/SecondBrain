@@ -32,3 +32,25 @@
 .atlas .at-click {cursor:pointer}
 .atlas .at-button:disabled {opacity:.55;cursor:progress}
 @media(max-width:680px){.atlas .at-panel{padding:14px}.atlas .at-form{grid-template-columns:1fr}.atlas .at-button{font-size:13px;padding:8px}.atlas .at-tabs{gap:2px}}
+
+.atlas .km-grid {display:grid;grid-template-columns:1.13fr 1fr;gap:16px;align-items:start}
+.km-grid>*{min-width:0}
+.atlas .km-row{display:flex;width:100%;padding:15px 0;gap:12px;justify-content:space-between;align-items:center;text-align:left;background:none;border:0;border-top:1px solid var(--line);font-size:15px;color:var(--text);cursor:pointer;white-space:normal;overflow-wrap:anywhere}
+.km-row strong{font-weight:550;display:block}
+.km-row small{display:block;color:var(--muted);font-size:13px;margin-top:3px}
+.km-aside{font-size:13px;white-space:nowrap;color:var(--muted)}
+.km-aside i{font-style:normal;font-size:18px;padding-left:4px;color:var(--accent)}
+.km-row:hover strong,.km-row:focus strong{color:var(--accent)}
+.atlas .km-search {margin:0 0 8px;gap:8px}
+.atlas .km-search input {min-height:44px;background:var(--panel);padding-left:16px}
+.atlas .km-search .at-button {min-height:44px}
+.atlas .km-edge{display:inline-flex;align-items:center;gap:12px;flex-wrap:wrap}
+.km-edge span,.km-tag {color:var(--accent);font-size:13px;font-weight:500}
+.km-tools {padding-top:4px}
+.atlas .km-ref+.km-ref {border-top:1px solid var(--line);padding-top:14px}
+.atlas .km-ref blockquote{font-size:16px}
+.atlas .km-grid h2{margin-bottom:14px}
+.atlas .km-grid .at-panel{padding-bottom:8px}
+@media(max-width:850px){.atlas .km-grid{display:block}.atlas .km-search .at-fill{flex:1 1 165px}.atlas .km-row{font-size:14px}.atlas .km-search button:last-child{padding-left:0;background:transparent;border:none;color:var(--accent);min-height:32px}}
+
+@media(max-width:540px){.atlas .km-search .at-fill{flex:1 1 calc(100% - 88px)}.atlas .km-search button:last-child{width:100%;text-align:left}.km-row .km-aside{font-size:12px}.atlas .km-row{padding:12px 0}}

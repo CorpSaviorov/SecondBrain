@@ -1,4 +1,5 @@
 import {speakers,measures} from './atlas-coach.mjs';
+import {Knowledge} from './knowledge-store.mjs';
 import {Index} from './atlas-index.mjs';
 import {mask} from './secrets.mjs';
 import {key,hash,obj} from './atlas-extract.mjs';
@@ -21,7 +22,7 @@ const intents=[
 ];
 export class Atlas extends Index{
  constructor(store,views,provider,search){
-  super(store,provider);this.views=views;this.search=search;this.reload();
+  super(store,provider);this.views=views;this.search=search;this.reload();this.knowledge=new Knowledge(this);
  }
  reload(){
   this.links=new Map(this.db.prepare('SELECT * FROM atlas_links').all().map(l=>[l.child,l]));
@@ -71,7 +72,7 @@ export class Atlas extends Index{
   for(const g of groups(projects,p=>key(p.label))){
    if(new Set(g.map(x=>this.root(x.id))).size>1)events.push({type:'duplicate',text:'Похожие названия проектов · '+g.map(p=>p.label).join(' / '),refs:g.flatMap(p=>p.examples.slice(0,1))});
   }
-  for(const g of groups(rows.filter(x=>['fact','profile'].includes(x.type)&&x.flags.state!=='dismissed'),x=>JSON.stringify([x.type,x.type==='profile'?'':x.projectId,fold(x.subject),fold(x.field)]))){
+  for(const g of groups(this.knowledge.classify(rows).filter(x=>['fact','profile'].includes(x.type)&&(x.visible||x.why==='review'&&x.origin==='local'&&['city','name','occupation','employer'].includes(x.field))),x=>JSON.stringify([x.type,x.type==='profile'?'':x.projectId,fold(x.subject),fold(x.field)]))){
    if(distinct(g.map(x=>fold(x.value||''))).length<2)continue;
    events.push({type:'difference',text:'Сверить значения · '+g[0].subject+' / '+g[0].field,refs:g.slice(0,12)});
   }
@@ -113,9 +114,10 @@ export class Atlas extends Index{
    const d=docs.get(g[0].id),k=hash('role',d.id,d.revision);
    return {...d,...(this.pref(k)?this.coach(d.id):{})};
   });
-  return {status:this.status(),calls,projects,links,duplicates,rows:rows.filter(x=>x.type!=='promise'),promises,alerts,stats,muted};
+  return {library:this.knowledge.library(rows),status:this.status(),calls,projects,links,duplicates,rows:rows.filter(x=>x.type!=='promise'),promises,alerts,stats,muted};
  }
  act({action,uid,child,parent,kind,value}){
+  if(action==='project')return this.knowledge.project(uid);
   if(action==='speaker'){
    if(!this.rows().some(x=>x.id===uid&&x.origin==='transcript'))throw Error('Нет расшифровки');
    if(value!==undefined&&this.docs().docs.get(uid)?.revision!==child)throw Error('Источник изменился');
@@ -123,7 +125,7 @@ export class Atlas extends Index{
   }
   if(action==='archive'){
    if(typeof value!=='boolean')throw Error('Укажите состояние');
-   this.pref('archive',value?'on':'off');this.error='';this.coolUntil=0;
+   this.pref('archive',value?'on':'off');this.knowledge.next=0;this.error='';this.coolUntil=0;
   }else if(action==='mute'&&Array.isArray(value)&&value.every(x=>['duplicate','difference','progress','call'].includes(x)))this.pref('muted',JSON.stringify(value));
   else if(action==='seen'&&this.report().alerts.some(x=>x.uid===uid))this.pref(uid,'1');
   else if(action==='unlink'&&this.links.has(child)){
@@ -159,9 +161,9 @@ export class Atlas extends Index{
  context(query,hits){
   const intent=intents.find(x=>x[1].test(query)),terms=signal(query);
   const related=new Set(hits.map(h=>h.id)),rows=this.rows().filter(x=>x.type!=='promise'&&x.flags.state!=='dismissed');
-  const matches=rows.filter(x=>x.type!=='profile'||x.flags.state==='confirmed').map(x=>[x,common(terms,signal(x.quote+' '+x.project+' '+x.subject)).length+(related.has(x.id)?2:0)])
+  const matches=this.knowledge.classify(rows).filter(x=>x.visible&&x.status!=='mention'&&(x.type!=='profile'||x.flags.state==='confirmed')).map(x=>[x,common(terms,signal(x.quote+' '+x.project+' '+x.subject)).length+(related.has(x.id)&&common(terms,signal(x.quote+' '+x.project+' '+x.subject)).length?2:0)])
    .filter(([,n])=>n>0).sort((a,b)=>b[1]-a[1]).slice(0,12).map(([x])=>x);
-  return {task:intent?.[0]||'general',profile:rows.filter(x=>x.type==='profile'&&x.flags.state==='confirmed').slice(0,10),evidence:matches,warning:'Проверяйте контекст. Неподтверждённые записи — кандидаты, совпадение имён не устанавливает личность.'};
+  return {task:intent?.[0]||'general',profile:this.knowledge.classify(rows).filter(x=>x.visible&&x.type==='profile'&&x.flags.state==='confirmed').slice(0,10),evidence:matches,warning:'Проверяйте контекст. Неподтверждённые записи — кандидаты, совпадение имён не устанавливает личность.'};
  }
  async ask({query,mode='local'}){
   if(typeof query!=='string'||!query.trim()||query.length>600||mask(query)!==query||!['local','semantic','research'].includes(mode))throw Error('Проверьте запрос и режим');

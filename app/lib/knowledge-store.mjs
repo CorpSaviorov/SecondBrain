@@ -1,0 +1,127 @@
+import {classify,screen,inspectBatch,consolidate} from './knowledge.mjs';
+import {mask} from './secrets.mjs';
+import {hash} from './atlas-extract.mjs';
+import {turns} from './dialogue-evidence.mjs';
+const methods=['person','company','product'];
+export class Knowledge{
+ constructor(owner){
+  this.owner=owner;this.db=owner.db;
+  this.db.exec(`CREATE TABLE IF NOT EXISTS knowledge_reviews(uid TEXT PRIMARY KEY,rev TEXT NOT NULL,check_json TEXT NOT NULL);
+  CREATE TRIGGER IF NOT EXISTS knowledge_forget AFTER DELETE ON atlas_items BEGIN DELETE FROM knowledge_reviews WHERE uid=OLD.uid; END;`);
+  this.next=0;
+ }
+ classify(rows){
+  const checks=new Map(this.db.prepare('SELECT r.* FROM knowledge_reviews r JOIN atlas_items i ON i.uid=r.uid AND i.rev=r.rev').all().map(r=>[r.uid,JSON.parse(r.check_json)]));
+  return rows.map(r=>classify(r,checks.get(r.uid)));
+ }
+ importDecisions(){
+  // Only short, exact user quotations from the current revision. Never promote generated summaries.
+  const owner=this.owner;
+  const stamp=this.db.prepare("SELECT count(*) n,max(reviewed_at) latest FROM cards").get();
+  const version=hash(stamp);
+  if(owner.pref('choice-index-v1')===version)return;
+  const candidates=this.db.prepare(`SELECT c.source_id id,c.revision rev,json_extract(item.value,'$.evidence[0].quote') quote
+   FROM cards c JOIN sources s ON c.source_id=s.id AND c.revision=s.revision JOIN json_each(c.payload,'$.items') item
+   WHERE s.kind='chat' AND c.card_key IN ('full','synthesis') AND json_extract(item.value,'$.kind')='accepted_decision'
+    AND json_extract(item.value,'$.evidence[0].role')='user'`).all();
+  const insert=[];
+  for(const d of candidates){
+   if(typeof d.quote!=='string')continue;
+   const item={type:'choice',subject:'self',field:'решение из переписки',value:'',role:'user',origin:'card',quote:d.quote};
+   if(screen(item)!=='review')continue;
+   const originals=this.db.prepare('select messages from versions where source_id=? and revision=?').get(d.id,d.rev);
+   if(!originals)continue;
+   const t=[...turns(JSON.parse(originals.messages))].filter(t=>t.role==='user'&&t.content.includes(item.quote));
+   if(t.length!==1||/^[>"«]|(?:цитат|пример|представь|допустим|если|отменил|передумал|гипотез)/imu.test(t[0].content))continue;
+   insert.push([d,{...item,time:t[0].time}]);
+  }
+  owner.store.transaction(()=>{
+   for(const [d,item] of insert)owner.save(d,[item]);
+   owner.pref('choice-index-v1',version);
+  });
+ }
+ candidates(){
+  this.importDecisions();
+  const result=[];
+  const raw=this.db.prepare(`SELECT i.uid,i.id,i.rev,i.json,f.json flags FROM atlas_items i
+   JOIN sources s ON s.id=i.id AND s.revision=i.rev AND s.kind='chat'
+   LEFT JOIN atlas_flags f USING(uid) LEFT JOIN knowledge_reviews r ON r.uid=i.uid AND r.rev=i.rev
+   WHERE r.uid IS NULL AND EXISTS (SELECT 1 FROM cards c WHERE c.source_id=i.id AND c.revision=i.rev AND (card_key='full' OR card_key LIKE 'part:%'))
+   ORDER BY s.source_date DESC,i.uid`).all();
+  for(const item of raw){
+   const r={...item,...JSON.parse(item.json),flags:JSON.parse(item.flags||'{}')};
+   if(r.role==='user'&&screen(r)==='review')result.push(r);
+   if(result.length>=8)break;
+  }
+  return result;
+ }
+ async review(){
+  if(this.owner.active||this.next>Date.now()||this.owner.pref('archive')!=='on')return false;
+  const rows=this.candidates();
+  if(!rows.length){this.next=Date.now()+60000;return false;}
+  this.owner.active=true;
+  try{
+   const valid=[],messages=new Map(),outputs=new Map();
+   for(const r of rows){
+    if(!messages.has(r.id)){
+     const v=this.db.prepare('SELECT messages FROM versions WHERE source_id=? AND revision=?').get(r.id,r.rev);
+     messages.set(r.id,[...turns(JSON.parse(v?.messages||'[]'))].filter(m=>m.role==='user'));
+    }
+    const matches=messages.get(r.id).filter(m=>m.content.includes(r.quote));
+    if(matches.length!==1||mask(r.quote)!==r.quote)outputs.set(r.uid,{ok:false,reason:'ambiguous'});
+    else valid.push({...r,date:matches[0].time?.slice?.(0,10)});
+   }
+   if(valid.length){
+    const checks=await inspectBatch(this.owner.provider,valid);
+    valid.forEach((v,i)=>outputs.set(v.uid,checks[i]));
+   }
+   this.owner.store.transaction(()=>{
+    const insert=this.db.prepare(`INSERT OR REPLACE INTO knowledge_reviews SELECT uid,rev,? FROM atlas_items WHERE uid=? AND rev=? AND json=?`);
+    for(const r of rows){
+     if(insert.run(JSON.stringify(outputs.get(r.uid)),r.uid,r.rev,r.json).changes&&r.type==='fact'&&this.owner.hasRegistry){
+      this.db.prepare('DELETE FROM fact_refs WHERE id=?').run(r.id);
+      this.db.prepare("UPDATE fact_work SET state='pending' WHERE id=?").run(r.id);
+     }
+    }
+   });
+   this.error='';this.next=Date.now()+8000;
+  }catch(e){this.error=mask(e.message).slice(0,150);this.next=Date.now()+120000;}
+  finally{this.owner.active=false;}
+  return true;
+ }
+ library(rows){
+  const all=this.classify(rows);
+  const pages=consolidate(all);
+  const projects=groupBy([...this.owner.docs().docs.values()].filter(d=>d.projectId.startsWith('project:')),d=>d.projectId)
+   .map(g=>({id:g[0].projectId,label:g[0].project,count:g.length,latest:g[0].date,example:g[0].title}))
+   .sort((a,b)=>String(b.latest).localeCompare(String(a.latest))||b.count-a.count);
+  // A name index is for navigation only. It never asserts two references are to the same person.
+  const names=groupBy(pages.filter(p=>methods.includes(p.type)),p=>JSON.stringify([p.type,p.subject.toLowerCase()])).map(g=>({
+   label:g[0].subject,type:g[0].type,keys:g.map(p=>p.key),records:new Set(g.flatMap(p=>p.refs.map(r=>r.id))).size
+  }));
+  const edges=pages.flatMap(g=>g.refs.filter(r=>r.edge).map(r=>({...r.edge,key:g.key,title:r.title,project:r.project,date:r.date})));
+  return {pages,projects,names,edges,waiting:all.filter(r=>r.status==='pending').length,error:this.error||'',
+   reviewed:this.db.prepare('SELECT count(*) n FROM knowledge_reviews').get().n};
+ }
+ project(projectId){
+  const docs=[...this.owner.docs().docs.values()].filter(d=>d.projectId===projectId&&projectId.startsWith('project:'));
+  if(!docs.length)throw Error('Проект изменился. Обновите список.');
+  const selected=new Set(),highlights=[];
+  for(const d of docs){
+   const card=this.owner.views.guide(d);
+   for(const item of card?.items||[]){
+    if(!['user_goal','accepted_decision','user_request','user_reported_action'].includes(item.kind))continue;
+    const q=item.evidence?.find(e=>e.role==='user'&&typeof e.quote==='string')?.quote;
+    if(!q||q.length<18||q.length>500||mask(q)!==q||!item.text||mask(item.text)!==item.text||selected.has(hash(q)))continue;
+    if(/^(?:да[, ]+|ок[, ]+)?(?:продолж|давай дальше|хорошо[, ]+продолж)/iu.test(q))continue;
+    const v=this.db.prepare('SELECT messages FROM versions WHERE source_id=? AND revision=?').get(d.id,d.revision);
+    if(!v||![...turns(JSON.parse(v.messages||'[]'))].some(m=>m.role==='user'&&m.content.includes(q)))continue;
+    if(item.kind==='accepted_decision'&&(!/решил|согласова|утверди|выбира|договорил|теперь|оставим|использу|должен|должна|разрешаю|услови|оплат/iu.test(q)||/вроде|вероятно|возможно|если|\?/iu.test(q)))continue;
+    highlights.push({...d,kind:item.kind,quote:q,text:item.text});selected.add(hash(q));break;
+   }
+   if(highlights.length>=12)break;
+  }
+  return {name:docs[0].project,docs,highlights};
+ }
+}
+function groupBy(array,get){const m=new Map();for(const r of array){const k=get(r);if(!m.has(k))m.set(k,[]);m.get(k).push(r);}return [...m.values()];}

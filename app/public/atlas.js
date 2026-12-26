@@ -1,8 +1,9 @@
+import {memory} from './memory.js';
 import {coach,choices} from './atlas-coach.js';
 const esc=value=>String(value??'').replace(/[<>"'&]/g,c=>'&#'+c.charCodeAt(0)+';');
 const fields={city:'Город',name:'Имя',employer:'Компания',occupation:'Профессия',preference:'Предпочтения',activity:'Занятия',owner:'Ответственный',budget:'Бюджет',database:'База данных'};
-const labels={superseded:'История',call:'Тема разговора',person:'Человек',company:'Компания',product:'Проект',profile:'Профиль',fact:'Решение',skill:'Навык',promise:'Обещание',done:'Выполнено',cancelled:'Отменено',dismissed:'Ошибка распознавания',confirmed:'Подтверждено',difference:'Разные значения',duplicate:'Похожие проекты',progress:'Обучение'};
-const tabs={projects:'Порядок',map:'Карта связей',facts:'Факты',profile:'Профиль',ask:'Спросить',events:'События',progress:'Мой прогресс',queue:'Обработка'};
+const labels={choice:'Решение на проверке',superseded:'История',call:'Тема разговора',person:'Человек',company:'Компания',product:'Продукт или инструмент',profile:'Профиль',fact:'Извлечённая фраза',skill:'Навык',promise:'Обещание',done:'Выполнено',cancelled:'Отменено',dismissed:'Ошибка распознавания',confirmed:'Подтверждено',difference:'Разные значения',duplicate:'Похожие проекты',progress:'Обучение'};
+const tabs={home:'Память',projects:'Порядок',map:'Карта связей',facts:'Факты',profile:'Профиль',ask:'Спросить',events:'События',progress:'Мой прогресс',queue:'Обработка'};
 const button=(text,action,id='',style='')=>`<button type="button" class="at-button ${style}" data-at="${action}" data-id="${esc(id)}">${esc(text)}</button>`;
 const option=(id,label,pick)=>`<option value="${esc(id)}" ${id===pick?'selected':''}>${esc(label)}</option>`;
 const source=r=>`<button class="at-source" data-at="source" data-id="${esc(r.id)}">↗ ${esc([r.date?.slice(0,10),r.project,r.title].filter(Boolean).join(' · '))}</button>`;
@@ -14,14 +15,22 @@ const format=r=>[r.subject==='self'?'Я':r.subject,fields[r.field]||r.field,r.va
 const mention=r=>['person','product','company'].includes(r.type);
 const clean=s=>s.toLowerCase().replace(/[^\p{L}\d]+/gu,'');
 export function mountAtlas({api,toast,openRecord,refresh}){
- let data,page,root,tab='projects',filter='',focus='',query='',mode='local',answer,child='',parent='',start=0,selection='',busy=false;
+ let current={},generation=0;
+ let data,page,root,tab='home',filter='',focus='',query='',mode='local',answer,child='',parent='',start=0,selection='',busy=false;
  const setBadge=(id,n)=>{const b=document.getElementById(id);if(b){b.textContent=n||'';b.hidden=!n;}};
  const badges=()=>{setBadge('atlas-new',data.promises.filter(fresh).length);setBadge('atlas-news',data.alerts.filter(x=>!x.seen).length);};
  const post=(action,params={})=>api('/api/atlas/action',{action,...params});
- async function load(view){
+ async function load(view,reset=false){
+  const token=++generation;
+  if(reset){
+   tab=({alerts:'events',growth:'progress',organize:'projects',reviewQueue:'queue',recall:'ask',relations:'home'})[view]||'home';
+   current=view==='relations'?{mode:'edges'}:{};
+   filter='';selection='';start=0;
+  }
+  if(root&&page!==view)root.replaceChildren();
   page=view;root=document.getElementById(view+'-view');
   if(!data)root.innerHTML=empty('Собираю связи…');
-  data=await api('/api/atlas');badges();render();
+  const response=await api('/api/atlas');if(token!==generation)return;data=response;badges();render();
  }
  async function counters(){
   try{
@@ -46,7 +55,7 @@ export function mountAtlas({api,toast,openRecord,refresh}){
  function card(r){
   const flags=r.flags,state=flags.state||'open',is=r.type==='promise';
   const actions=is?(state==='open'?button('Выполнено','done',r.uid)+button('Отложить на день','snooze',r.uid)+button('Отменено','cancelled',r.uid):button('Вернуть','open',r.uid)):(state==='open'?button('Подтвердить','confirmed',r.uid):button('Вернуть на проверку','open',r.uid));
-  return panel(is?r.quote:format(r),`<p class="at-sub">${is&&fresh(r)?'<span class="at-dot">● Новое · </span>':''}${esc(labels[r.type])} · ${flags.until>Date.now()?'Отложено':esc(labels[state]||'Проверить')} · ${r.origin==='card'?'Карточка':r.origin==='luna'?'Luna':r.origin==='transcript'?'Расшифровка':'Локально'}</p>${is?source(r):quote(r)}<div class="at-row">${is&&fresh(r)?button('Прочитано','read',r.uid,'at-primary'):''}${actions}${state!=='dismissed'?button('Это ошибка','dismissed',r.uid):''}${mention(r)?button('Связи','focus',r.uid):''}</div>`);
+  return panel(is?r.quote:format(r),`<p class="at-sub">${is&&fresh(r)?'<span class="at-dot">● Новое · </span>':''}${esc(labels[r.type])} · ${flags.until>Date.now()?'Отложено':esc(labels[state]||'Черновик')} · ${r.origin==='card'?'Карточка':r.origin==='luna'?'Luna':r.origin==='transcript'?'Расшифровка':'Локально'}</p>${is?source(r):quote(r)}<div class="at-row">${is&&fresh(r)?button('Прочитано','read',r.uid,'at-primary'):''}${actions}${state!=='dismissed'?button('Это ошибка','dismissed',r.uid):''}${mention(r)?button('Связи','focus',r.uid):''}</div>`);
  }
  function promises(){
   const active=data.promises.filter(x=>(x.flags.state||'open')==='open').sort((a,b)=>Number(fresh(b))-Number(fresh(a)));
@@ -55,31 +64,19 @@ export function mountAtlas({api,toast,openRecord,refresh}){
    `<details><summary>Завершённые и отклонённые · ${data.promises.length-active.length}</summary>${data.promises.filter(x=>!active.includes(x)).map(card).join('')}</details>`;
  }
  function facts(){
-  const rows=data.rows.filter(x=>(tab==='profile'?x.type==='profile':x.type!=='profile')&&(!selection||x.type===selection)&&clean(format(x)+' '+x.project+' '+x.quote).includes(clean(filter)));
-  return empty(tab==='profile'?'В общий профиль попадут только подтверждённые тобой сведения. Изменения можно отменить.':'Каждая запись опирается на конкретную реплику. Совпадение имени не объединяет людей.')+
-   `<form id="at-filter" class="at-row"><input class="at-fill" name="q" value="${esc(filter)}" placeholder="По словам, человеку или проекту" aria-label="Поиск по фактам">${tab==='facts'?'<select name="type" aria-label="Тип записи">'+option('','Все типы')+['person','company','product','fact','skill','call'].map(t=>option(t,labels[t],selection)).join('')+'</select>':''}<button class="at-button">Найти</button>${rows.length}</form><div class="at-grid">${rows.slice(start,start+40).map(card).join('')||empty('Пока нет подходящих записей')}</div><div class="at-row">${start?button('Назад','prev'):''}${rows.length>start+40?button('Дальше','next'):''}</div>`;
+  const rows=data.rows.filter(x=>(tab==='profile'?x.type==='profile':true)&&(!selection||x.type===selection)&&clean(format(x)+' '+x.project+' '+x.quote).includes(clean(filter)));
+  return empty(tab==='profile'?'В общий профиль попадут только подтверждённые тобой сведения. Изменения можно отменить.':'Черновые извлечения, включая спорные и скрытые. Они сохранены для проверки. Подтверждай только точные сведения.')+
+   `<form id="at-filter" class="at-row"><input class="at-fill" name="q" value="${esc(filter)}" placeholder="По словам, человеку или проекту" aria-label="Поиск по фактам">${tab==='facts'?'<select name="type" aria-label="Тип записи">'+option('','Все типы')+['person','company','product','fact','choice','profile','skill','call'].map(t=>option(t,labels[t],selection)).join('')+'</select>':''}<button class="at-button">Найти</button>${rows.length}</form><div class="at-grid">${rows.slice(start,start+40).map(card).join('')||empty('Пока нет подходящих записей')}</div><div class="at-row">${start?button('Назад','prev'):''}${rows.length>start+40?button('Дальше','next'):''}</div>`;
  }
  function graph(){
-  const all=data.rows.filter(r=>r.flags.state!=='dismissed'),entities=all.filter(mention);
-  const r=all.find(x=>x.uid===focus)||entities[0]||all[0];
-  if(!r)return empty('Связи появятся по мере обработки переписок.');
-  focus=r.uid;
-  const family=all.filter(x=>x.identity===r.identity),ids=new Set(family.map(x=>x.id));
-  const neighbors=[...family.filter(x=>x.uid!==focus),...all.filter(x=>x.identity!==r.identity&&ids.has(x.id)),...all.filter(x=>!ids.has(x.id)&&x.projectId===r.projectId&&r.projectId.startsWith('project:'))];
-  const title=x=>x.subject==='self'||x.type==='call'?fields[x.field]||x.field:x.subject;
-  const node=(x,a,b,main=false)=>`<g role="button" tabindex="0" data-at="focus" data-id="${x.uid}" transform="translate(${a} ${b})"><title>${esc(format(x))}</title><rect x="-76" y="-25" width="152" height="50" rx="12" fill="var(--${main?'accent':'raised'})" stroke="var(--line-strong)"/><text text-anchor="middle" fill="var(--${main?'on-accent':'text'})" font-size="13" y="-3">${esc(title(x).slice(0,17))}</text><text text-anchor="middle" fill="var(--${main?'on-accent':'muted'})" font-size="11" y="13">${main?labels[r.type]:x.identity===r.identity?'Связаны вручную':ids.has(x.id)?'Общая запись':'Общий проект'}</text></g>`;
-  const mobile=innerWidth<680;
-  const nodes=neighbors.slice(0,8).map((x,i)=>{
-   const side=neighbors.slice(0,8).filter((_,j)=>j%2===i%2).length;
-   return [x,i%2?460:80,155+78*(Math.floor(i/2)-(side-1)/2)];
-  });
-  const pick=x=>[title(x),x.project,x.date,x.title.slice(0,43)].join(' · ');
-  const peers=entities.filter(x=>x.type===r.type&&x.identity!==r.identity).sort((a,b)=>Number(clean(b.subject)===clean(r.subject))-Number(clean(a.subject)===clean(r.subject)));
-  return panel('Карта упоминаний',`<select id="at-focus" aria-label="Центр карты">${all.map(x=>option(x.uid,pick(x),focus)).join('')}</select>${nodes.length?mobile?`<div class="at-row">`+nodes.map(([x])=>button(title(x)+' · '+(x.identity===r.identity?'связаны вручную':ids.has(x.id)?'общая запись':'общий проект'),'focus',x.uid)).join('')+'</div>':`<svg class="at-map" viewBox="0 0 540 310">${nodes.map(([,a,b])=>`<path d="M270 155 L${a} ${b}" stroke="var(--line-strong)" stroke-width="2"/>`).join('')}${node(r,270,155,true)}${nodes.map(n=>node(...n)).join('')}</svg>`:empty('Других связанных упоминаний пока нет.')}${quote(r)}`+empty('Линия показывает общую запись, проект или твоё подтверждение. Выбери узел для перехода.'))+
-  (peers.length?panel('Проверить личность или название',`<select id="at-peer" aria-label="Второе упоминание"><option value="">Сравнить с другим упоминанием</option>${peers.map(x=>option(x.uid,pick(x))).join('')}</select><div id="at-compare"></div>`):'')+linkList(false)+
-   `<details><summary>Все соседние записи · ${neighbors.length}</summary>${neighbors.map(x=>button(pick(x),'focus',x.uid)).join(' ')}</details>`;
+  const all=data.rows.filter(x=>mention(x)&&x.flags.state!=='dismissed');
+  const r=all.find(x=>x.uid===focus);
+  if(!r)return empty('Упоминание стало недоступно.');
+  const peers=all.filter(x=>x.type===r.type&&x.identity!==r.identity).sort((a,b)=>Number(clean(b.subject)===clean(r.subject))-Number(clean(a.subject)===clean(r.subject)));
+  const pick=x=>[x.subject,x.project,x.date,x.title.slice(0,43)].join(' · ');
+  return panel('Сравнить упоминания',quote(r)+empty('Сверь компанию, роль и историю. Одного имени недостаточно.')+
+    `<select id="at-peer" aria-label="Второе упоминание"><option value="">Выбери другое упоминание</option>${peers.map(x=>option(x.uid,pick(x))).join('')}</select><div id="at-compare"></div>`)+linkList(false);
  }
-
  function ask(){
   return panel('Спросить у памяти',`<form id="at-ask"><textarea rows="3" style="width:100%" required maxlength="600" name="query" aria-label="Вопрос" placeholder="Например, что мы решили по кабинету?">${esc(query)}</textarea><div class="at-row"><select name="mode" aria-label="Режим">${option('local','Локальный поиск',mode)}${option('semantic','По смыслу · API',mode)}${option('research','Исследование · API',mode)}</select><button class="at-button at-primary" ${busy?'disabled':''}>${busy?'Ищу…':'Спросить'}</button></div></form>`+empty('Поиск по смыслу отправляет модели вопрос для подбора формулировок. Исследование дополнительно отправляет найденные отрывки для анализа. Локальный режим работает без API.'))+
    (answer?panel('Ход поиска',empty(answer.queries.join(' → '))+answer.warnings.map(empty).join('')+
@@ -106,15 +103,29 @@ export function mountAtlas({api,toast,openRecord,refresh}){
  function queue(){
   const s=data.status;
   return panel('Локальный индекс',`<p>${s.indexed} из ${s.total} записей · ${s.items} наблюдений</p>`)+
-   panel('Разбор переписок через API',`<p>Готово пакетов · ${s.done} из ${s.eligible} доступных</p><div class="at-bar"><i style="width:${100*s.done/Math.max(1,s.eligible)}%"></i></div><p>Без карточки, вне обработки · ${s.waiting}</p><p class="at-sub">${s.working?'Запрос выполняется':s.enabled?'Автообработка включена':'На паузе'} · В очередь попадают фразы владельца из переписок с карточками. Пропускаются цитаты, условия и распознанные секреты. Статус оплаты доступен в настройках.</p>${s.error?empty(s.error):''}<div class="at-row">${button(s.enabled?'Приостановить':'Включить API','archive')}${button('Обновить','reload')}</div>`);
+   panel('Разбор переписок через API',`<p>Готово пакетов · ${s.done} из ${s.eligible} доступных</p><div class="at-bar"><i style="width:${100*s.done/Math.max(1,s.eligible)}%"></i></div><p>Без карточки, вне обработки · ${s.waiting}</p><p class="at-sub">${s.working?'Запрос выполняется':s.enabled?'Автообработка включена':'На паузе'} · В очередь попадают фразы владельца из переписок с карточками. Пропускаются цитаты, условия и распознанные секреты. Проверено повторно · ${data.library.reviewed}. Ожидают сверки · ${data.library.waiting}. Расходы доступны в настройках.</p>${s.error?empty(s.error):''}${data.library.error?empty(data.library.error):''}<div class="at-row">${button(s.enabled?'Приостановить':'Включить API','archive')}${button('Обновить','reload')}</div>`);
  }
  function render(){
-  const views={projects,map:graph,facts,profile:facts,ask,events,progress,queue};
-  root.innerHTML=page==='promises'?promises():`<div class="at-row at-tabs">${Object.entries(tabs).map(([k,v])=>button(v,'tab',k,k===tab?'at-active':'')).join('')}</div>${views[tab]()}`;
+  const views={home:()=>memory(data,current,{esc,button,quote,empty,panel,source}),projects,map:graph,facts,profile:facts,ask,events,progress,queue};
+  const nav=tab==='home'?'':`<div class="at-row">${button('‹ Память','home')}<strong>${tab==='facts'?'Разобрать записи':esc(tabs[tab])}</strong>${tab==='facts'?button('Профиль','tab','profile'):''}</div>`;
+  root.innerHTML=page==='promises'?promises():nav+views[tab]();
   root.onclick=async e=>{
    const el=e.target.closest('[data-at]');if(!el)return;
    const {at,id}=el.dataset;
    try{
+    if(at==='home'){
+     if(page!=='atlas'){location.hash='atlas';return;}
+     tab='home';current={};render();return;
+    }
+    if(at.startsWith('memory-')){
+     const mode=at.slice(7);
+     if(mode==='reset')current.filter='';
+     else{
+      const payload=mode==='project'?await post('project',{uid:id}):undefined;
+      current={mode,id,project:payload,from:current.mode==='list'?current.id:'',filter:mode==='list'?current.filter||'':''};
+     }
+     render();root.scrollIntoView({block:'start'});return;
+    }
     if(at==='speaker'){
      el.parentElement.innerHTML=choices(await post('speaker',{uid:id}),id,esc);
      return;
@@ -141,6 +152,7 @@ export function mountAtlas({api,toast,openRecord,refresh}){
     else if(at==='archive')await post(at,{value:!data.status.enabled});
     else if(['read','seen','snooze'].includes(at))await post(at,{uid:id});
     else if(at!=='reload')await post('state',{uid:id,value:at});
+    if(tab==='home'&&['dismissed','open','confirmed','reload'].includes(at))current={};
     await load(page);
    }catch(e){toast(e.message);}finally{el.disabled=false;}
   };
@@ -154,11 +166,12 @@ export function mountAtlas({api,toast,openRecord,refresh}){
     if(dataset.mute){
      await post('mute',{value:checked?data.muted.filter(x=>x!==dataset.mute):[...data.muted,dataset.mute]});return load(page);
     }
-    if(id==='at-focus')focus=value;else if(id==='at-child')child=value;else if(id==='at-parent')parent=value;else return;render();
+    if(id==='at-child')child=value;else if(id==='at-parent')parent=value;else return;render();
    }catch(e){toast(e.message);}
   };
   root.onsubmit=async e=>{
    e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
+   if(e.target.id==='km-search'){current.filter=f.q.trim();return render();}
    if(e.target.id==='at-filter'){filter=f.q;selection=f.type||'';start=0;return render();}
    if(busy)return;
    query=f.query;mode=f.mode;busy=true;answer=null;render();
@@ -166,10 +179,10 @@ export function mountAtlas({api,toast,openRecord,refresh}){
   };
  }
  setInterval(async()=>{
-  if(document.hidden||tab!=='queue'||page!=='atlas'||root?.hidden)return;
+  if(document.hidden||tab!=='queue'||root?.hidden)return;
   try{
    const status=await fetch('/api/atlas/status').then(r=>r.json());
-   if(tab==='queue'&&page==='atlas'&&data&&!root.hidden&&status.indexed!==undefined&&!root.contains(document.activeElement)){
+   if(tab==='queue'&&data&&!root.hidden&&status.indexed!==undefined&&!root.contains(document.activeElement)){
     data.status=status;render();
    }
   }catch{}
