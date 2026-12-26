@@ -12,6 +12,11 @@ const forms=[
  ['owner',/^(?:теперь отвечает|теперь ответственный|now responsible is) (.+)$/iu,v=>'За проект X отвечает '+v]
 ];
 const neutral=/^(?:ок|окей|понял[аи]?|хорошо|принято|спасибо|записал[аи]?|сохранил[аи]?|ок, записал|noted|ok|got it|thanks|understood)[.!]?$/iu;
+const cancel=/^(?:(?:нет|стоп|no)[,!. ]+)?(?:(?:это|я|мы|всё|все) )?(?:отменяю|отменяем|отменили|отмена|передумал[аи]?|отказались от|отзываю|не актуально|уже не актуально|забудь|cancel that|i changed my mind|we cancelled)(?=[ ,.!:]|$)/iu;
+export const withdrawal=text=>cancel.test(text)&&!/[?？]|(?:^|\s)(?:если|возможно|if|maybe)\s/iu.test(text);
+export function followupField(text){
+ return forms.find(([,re])=>re.test(text)&&!/ for .+/iu.test(text))?.[0];
+}
 const fields=new Set(forms.map(x=>x[0]));
 export function dialogueFacts(dialogue){
  const changes=new Map(),subjects=new Set(),focus=new Map();

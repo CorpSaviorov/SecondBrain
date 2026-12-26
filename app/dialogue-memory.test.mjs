@@ -148,3 +148,22 @@ test('the same sentence in an edited conversation requires new evidence',async t
  assert.equal(s.db.prepare('select count(*) n from knowledge_reviews').get().n,0);
  assert(!atlas.context('Vega',[]).evidence.length);
 });
+
+for(const text of ['Отменяем.','Отменяю это решение.','Мы передумали.','Я отзываю решение.','Cancel that.','We cancelled the migration.']){
+ test('withdrawal agrees across history and memory · '+text,t=>{
+  const {read,atlas}=fixture(t,[a,b,text]);
+  const h=read();
+  assert.equal(h.value,null);assert.equal(h.status,'review');
+  assert.equal(h.review[0].quote,text);
+  assert.equal(read('database',{known_on:'2025-01-02'}).value,'Redis');
+  assert(!atlas.context('Atlas',[]).evidence.some(x=>x.origin==='dialogue'));
+ });
+}
+test('an assistant cannot revoke a user decision',t=>{
+ const {read,atlas}=fixture(t,[a,b,reply('Отменяем.')]);
+ assert.equal(read().value,'Redis');assert(atlas.context('Atlas',[]).evidence.some(x=>x.origin==='dialogue'));
+});
+test('an unsafe follow-up on another field also blocks a stale answer',t=>{
+ const {read}=fixture(t,['Бюджет Atlas составил 300 EUR.','Бюджет теперь 500 EUR, если согласуют.']);
+ assert.equal(read('budget').status,'review');assert.equal(read('budget').value,null);
+});

@@ -1,4 +1,4 @@
-import {dialogueFacts,applies} from './dialogue-facts.mjs';
+import {dialogueFacts,applies,withdrawal,followupField} from './dialogue-facts.mjs';
 import {turns,quote} from './dialogue-evidence.mjs';
 import {dateMillis} from './ranking.mjs';
 import {mask} from './secrets.mjs';
@@ -108,9 +108,10 @@ export function factHistory(store,options,hits){
      }else if(events.some(e=>e.evidence.id===hit.id))flag('unresolved_followup');
      continue;
     }
-    if(!follow&&/\/\s*database\s*$/iu.test(fact)&&/^(?:(?:мы|we) )?(?:переехали на|перешли на|теперь используем|migrated to|switched to|now use) /iu.test(turn.content)&&
-       events.some(e=>e.evidence.id===hit.id)&&! / for .+/iu.test(turn.content))flag('unresolved_followup');
-    if(/^(?:нет[,! ]+я передумал[аи]?|отменяю|я передумал[аи]?|i changed my mind|cancel that)[.!]?$/iu.test(turn.content)&&
+    const unresolvedField=!follow&&followupField(turn.content);
+    // Explicit revocations have a target and are parsed as dated events below.
+    const retracted=!quoted&&withdrawal(turn.content)&&!/^отмена[:,]\s*.+\//iu.test(turn.content);
+    if((retracted||unresolvedField&&key.endsWith(' / '+unresolvedField))&&
        events.some(e=>e.evidence.id===hit.id))flag('unresolved_followup');
     let parsed=parse(turn.content);
     if(!parsed){

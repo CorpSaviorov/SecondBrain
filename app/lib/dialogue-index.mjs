@@ -1,12 +1,11 @@
 import {turns} from './dialogue-evidence.mjs';
 import {sentences,localFact,quotedContext,uncertainStatement,keyFor} from './fact-extraction.mjs';
 import {mask} from './secrets.mjs';
-import {dialogueFacts} from './dialogue-facts.mjs';
+import {dialogueFacts,withdrawal} from './dialogue-facts.mjs';
 import {hash,extract} from './atlas-extract.mjs';
 
 const decision=/(?:^|[ ,])(?:решил[аи]?|согласовал[аи]?|договорились|утвердил[аи]?|выбрали|выбираю|оставляем|переходим|перешли|будем использовать|используем|теперь используем|фиксируем|остановились на|we decided|we chose|we agreed|we switched|we will use|i chose|i decided)(?=[,.! ]|$)/iu;
 const change=/^(?:поправка|исправление|уточнение|теперь|вместо|заменяем|меняем|обновление|correction|instead|update|change)[,:. ]/iu;
-const cancel=/^(?:(?:нет|стоп|no)[,!. ]+)?(?:(?:это|я|мы|всё|все) )?(?:отменяю|отменяем|отменили|отмена|передумал[аи]?|отказались от|отзываю|не актуально|уже не актуально|забудь|cancel that|i changed my mind|we cancelled)(?=[ ,.!:]|$)/iu;
 const goal=/^(?:(?:я|мы) )?(?:хочу|нужно|задача|цель|мне нужно|мне надо|нам нужно|моя цель|для проекта|по проекту|для клиента|i want|we need|i need|our goal|for the project)(?=[,: ]|$)/iu;
 const constraint=/(?:^|[ ,])(?:важно|обязательно|нужен|нужна|нужно|требуется|будем|должн[аыо]|должен|предпочитаю|считаю|только|всегда|никогда|давай|сохраняем|пусть|оставим|оставь|убери|убрать|замени|в итоге|формат|по умолчанию|главное|требование|надо|хочу|must|we should|let['’]s|keep|prefer|always|must be)(?=[,.!: ]|$)/iu;
 const filler=/^(?:(?:да|ну|ок|хорошо)[,! ]+)?(?:продолж|давай дальше|давай следую|проверь|запусти|сделай|пушь|закоммить|перезапусти|открой|покажи|go ahead|continue|run )/iu;
@@ -41,7 +40,7 @@ export function buildDialogue(messages,hints=[]){
    const point={index,offset:t.offset,message_id:t.id,time:t.time,quote:q};
    const f=localFact(q),next=follow.get(t.offset);
    const item=next&&!next.unresolved?next:f&&!f.invalid&&f.subject!=='self'?f:null;
-   const canceled=cancel.test(q)&&!/[?？]|(?:^|\s)(?:если|возможно|if|maybe)\s/iu.test(q);
+   const canceled=withdrawal(q);
    const hint=unique.get(t.offset);
    if(canceled){
     if(points.length){
