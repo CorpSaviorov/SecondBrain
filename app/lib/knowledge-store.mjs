@@ -12,7 +12,12 @@ export class Knowledge{
  }
  classify(rows){
   const checks=new Map(this.db.prepare('SELECT r.* FROM knowledge_reviews r JOIN atlas_items i ON i.uid=r.uid AND i.rev=r.rev').all().map(r=>[r.uid,JSON.parse(r.check_json)]));
-  return rows.map(r=>classify(r,checks.get(r.uid)));
+  const hidden=new Set(rows.filter(r=>['dismissed','superseded'].includes(r.flags?.state)).map(r=>hash(r.id,r.quote)));
+  const history=new Map(this.db.prepare("select id,json_extract(data,'$.history') h from dialogue_maps where json_array_length(data,'$.history')>0").all().map(r=>[r.id,new Set(JSON.parse(r.h))]));
+  return rows.map(r=>{
+   const blocked=history.get(r.id)?.has(r.quote)||r.context&&hidden.has(hash(r.id,r.quote))||r.context?.some(p=>hidden.has(hash(r.id,p.quote)));
+   return classify(blocked?{...r,historical:true}:r,checks.get(r.uid));
+  });
  }
  importDecisions(){
   // Only short, exact user quotations from the current revision. Never promote generated summaries.
@@ -43,6 +48,7 @@ export class Knowledge{
  candidates(){
   this.importDecisions();
   const result=[];
+  const hidden=new Set(this.db.prepare("select id,i.json from atlas_items i join atlas_flags f using(uid) where json_extract(f.json,'$.state') in ('dismissed','superseded')").all().map(r=>hash(r.id,JSON.parse(r.json).quote)));
   const raw=this.db.prepare(`SELECT i.uid,i.id,i.rev,i.json,f.json flags FROM atlas_items i
    JOIN sources s ON s.id=i.id AND s.revision=i.rev AND s.kind='chat'
    LEFT JOIN atlas_flags f USING(uid) LEFT JOIN knowledge_reviews r ON r.uid=i.uid AND r.rev=i.rev
@@ -50,6 +56,7 @@ export class Knowledge{
    ORDER BY s.source_date DESC,i.uid`).all();
   for(const item of raw){
    const r={...item,...JSON.parse(item.json),flags:JSON.parse(item.flags||'{}')};
+   if(hidden.has(hash(r.id,r.quote))||r.context?.some(p=>hidden.has(hash(r.id,p.quote))))continue;
    if(r.role==='user'&&screen(r)==='review')result.push(r);
    if(result.length>=8)break;
   }
@@ -68,7 +75,10 @@ export class Knowledge{
      messages.set(r.id,[...turns(JSON.parse(v?.messages||'[]'))].filter(m=>m.role==='user'));
     }
     const matches=messages.get(r.id).filter(m=>m.content.includes(r.quote));
-    if(matches.length!==1||mask(r.quote)!==r.quote)outputs.set(r.uid,{ok:false,reason:'ambiguous'});
+    const grounded=p=>messages.get(r.id).some(t=>t.id===p.message_id&&p.offset>=t.offset&&
+     t.content.slice(p.offset-t.offset,p.offset-t.offset+p.quote.length)===p.quote&&mask(p.quote)===p.quote);
+    const invalid=r.origin==='dialogue'&&(!grounded(r)||!r.context?.length||!r.context.every(grounded));
+    if(invalid||matches.length!==1||mask(r.quote)!==r.quote)outputs.set(r.uid,{ok:false,reason:'ambiguous'});
     else valid.push({...r,date:matches[0].time?.slice?.(0,10)});
    }
    if(valid.length){
@@ -100,7 +110,9 @@ export class Knowledge{
    label:g[0].subject,type:g[0].type,keys:g.map(p=>p.key),records:new Set(g.flatMap(p=>p.refs.map(r=>r.id))).size
   }));
   const edges=pages.flatMap(g=>g.refs.filter(r=>r.edge).map(r=>({...r.edge,key:g.key,title:r.title,project:r.project,date:r.date})));
-  return {pages,projects,names,edges,waiting:all.filter(r=>r.status==='pending').length,error:this.error||'',
+  const dialogues=this.owner.dialogues.list(rows).map(({points,history,...d})=>({...d,count:points.length,
+   changes:points.filter(x=>['update','cancel'].includes(x.kind)).length}));
+  return {pages,projects,names,edges,dialogues,waiting:all.filter(r=>r.status==='pending').length,error:this.error||'',
    reviewed:this.db.prepare('SELECT count(*) n FROM knowledge_reviews').get().n};
  }
  project(projectId){

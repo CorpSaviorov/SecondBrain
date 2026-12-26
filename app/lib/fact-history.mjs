@@ -1,3 +1,4 @@
+import {dialogueFacts,applies} from './dialogue-facts.mjs';
 import {turns,quote} from './dialogue-evidence.mjs';
 import {dateMillis} from './ranking.mjs';
 import {mask} from './secrets.mjs';
@@ -76,6 +77,7 @@ export function factHistory(store,options,hits){
   if(!row){warnings.add('unavailable_revision');continue;}
   scanned++;
   const dialogue=[...turns(JSON.parse(row.messages))];
+  const changes=dialogueFacts(dialogue);
   for(const message of dialogue){
    if(message.role!=='user')continue;
    const quoted=quotedContext(message.content),reserved=hasReservation(message.content);
@@ -96,8 +98,17 @@ export function factHistory(store,options,hits){
     if(key==='self / employer'&&/^(?:я (?:уволил|уш[её]л|больше не работаю)|i (?:left|quit|no longer work))/iu.test(turn.content)){
      flag('unresolved_followup');continue;
     }
-    // A follow-up without a subject may concern another project. Never silently keep the old value.
-    if(/\/\s*database\s*$/iu.test(fact)&&/^(?:(?:мы|we) )?(?:переехали на|перешли на|теперь используем|migrated to|switched to|now use) /iu.test(turn.content)&&
+    const follow=changes.get(turn.offset);
+    if(follow&&key.endsWith(' / '+follow.field)){
+     if(applies(follow,key)&&events.some(e=>e.evidence.id===hit.id&&e.evidence.offset===follow.anchor.offset)){
+      if(events.length===24){warnings.add('event_limit');break;}
+      const support=[...new Set([follow.anchor,follow.previous])].map(t=>({id:hit.id,revision:hit.revision,...quote(t,0)}));
+      events.push({kind:'change',value:follow.value,valid_from:day(ms),explicit_date:false,
+       evidence:{id:hit.id,revision:hit.revision,...quote(turn,0)},support});
+     }else if(events.some(e=>e.evidence.id===hit.id))flag('unresolved_followup');
+     continue;
+    }
+    if(!follow&&/\/\s*database\s*$/iu.test(fact)&&/^(?:(?:мы|we) )?(?:переехали на|перешли на|теперь используем|migrated to|switched to|now use) /iu.test(turn.content)&&
        events.some(e=>e.evidence.id===hit.id)&&! / for .+/iu.test(turn.content))flag('unresolved_followup');
     if(/^(?:нет[,! ]+я передумал[аи]?|отменяю|я передумал[аи]?|i changed my mind|cancel that)[.!]?$/iu.test(turn.content)&&
        events.some(e=>e.evidence.id===hit.id))flag('unresolved_followup');

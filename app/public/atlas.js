@@ -102,7 +102,7 @@ export function mountAtlas({api,toast,openRecord,refresh}){
  }
  function queue(){
   const s=data.status;
-  return panel('Локальный индекс',`<p>${s.indexed} из ${s.total} записей · ${s.items} наблюдений</p>`)+
+  return panel('Локальный индекс',`<p>${s.indexed} из ${s.total} записей · ${s.items} наблюдений</p><p>Разобрано диалогов · ${s.dialogues?.done||0} из ${s.dialogues?.total||0}</p>`)+
    panel('Разбор переписок через API',`<p>Готово пакетов · ${s.done} из ${s.eligible} доступных</p><div class="at-bar"><i style="width:${100*s.done/Math.max(1,s.eligible)}%"></i></div><p>Без карточки, вне обработки · ${s.waiting}</p><p class="at-sub">${s.working?'Запрос выполняется':s.enabled?'Автообработка включена':'На паузе'} · В очередь попадают фразы владельца из переписок с карточками. Пропускаются цитаты, условия и распознанные секреты. Проверено повторно · ${data.library.reviewed}. Ожидают сверки · ${data.library.waiting}. Расходы доступны в настройках.</p>${s.error?empty(s.error):''}${data.library.error?empty(data.library.error):''}<div class="at-row">${button(s.enabled?'Приостановить':'Включить API','archive')}${button('Обновить','reload')}</div>`);
  }
  function render(){
@@ -121,7 +121,8 @@ export function mountAtlas({api,toast,openRecord,refresh}){
      const mode=at.slice(7);
      if(mode==='reset')current.filter='';
      else{
-      const payload=mode==='project'?await post('project',{uid:id}):undefined;
+      const payload=['project','dialogue'].includes(mode)?await post(mode,{uid:id}):undefined;
+      root.style.scrollMarginTop='80px';
       current={mode,id,project:payload,from:current.mode==='list'?current.id:'',filter:mode==='list'?current.filter||'':''};
      }
      render();root.scrollIntoView({block:'start'});return;
