@@ -167,3 +167,33 @@ test('an unsafe follow-up on another field also blocks a stale answer',t=>{
  const {read}=fixture(t,['Бюджет Atlas составил 300 EUR.','Бюджет теперь 500 EUR, если согласуют.']);
  assert.equal(read('budget').status,'review');assert.equal(read('budget').value,null);
 });
+
+test('temporary errors split work, keep all evidence and retry the failed item last',async t=>{
+ const sizes=[];
+ const {atlas,s}=fixture(t,[goal,choice],{cards:true,requestJSON:async({candidates})=>{
+  sizes.push(candidates.length);
+  if(sizes.length<=3)throw Error('Provider (503)');
+  return {value:{checks:candidates.map(({index,quote})=>({index,accept:true,type:'decision',summary:quote}))}};
+ }});
+ for(let i=1;i<4;i++){
+  const messages=make([goal,choice]);
+  const x=s.ingest({kind:'chat',provider:'demo',external_id:'batch-'+i,title:'Vega',messages,body:dialogueText(messages)});
+  s.db.prepare("insert into cards(source_id,revision,card_key,payload,reviewed_at,original_hash) values(?,?,'full','{}','2026','hash')").run(x.id,x.revision);
+ }
+ while(atlas.step()){}
+ const k=atlas.knowledge,reviewed=()=>s.db.prepare('select count(*) n from knowledge_reviews').get().n;
+ for(let i=0;i<3;i++){
+  k.next=0;await k.review();assert.equal(reviewed(),0);
+  assert(k.next>Date.now());assert.equal(await k.review(),false);
+ }
+ assert.deepEqual(sizes,[4,2,1]);assert.equal(k.delayed.size,1);
+ for(let i=0;i<2;i++){k.next=0;await k.review();}
+ assert.equal(reviewed(),3);
+ for(const id of k.delayed.keys())k.delayed.set(id,Date.now()-1);
+ k.next=0;await k.review();assert.equal(reviewed(),4);assert.equal(k.error,'');
+});
+test('a rate limit keeps the long pause and unchanged batch',async t=>{
+ const {atlas}=fixture(t,[goal,choice],{cards:true,requestJSON:async()=>{throw Error('Provider (429)')}});
+ const k=atlas.knowledge;await k.review();
+ assert.equal(k.batch,8);assert(k.next>Date.now()+110000);assert.equal(k.delayed.size,0);
+});

@@ -9,7 +9,7 @@ export class Knowledge{
   this.owner=owner;this.db=owner.db;
   this.db.exec(`CREATE TABLE IF NOT EXISTS knowledge_reviews(uid TEXT PRIMARY KEY,rev TEXT NOT NULL,check_json TEXT NOT NULL);
   CREATE TRIGGER IF NOT EXISTS knowledge_forget AFTER DELETE ON atlas_items BEGIN DELETE FROM knowledge_reviews WHERE uid=OLD.uid; END;`);
-  this.next=0;
+  this.next=0;this.batch=8;this.delayed=new Map();
  }
  classify(rows){
   const checks=new Map(this.db.prepare('SELECT r.* FROM knowledge_reviews r JOIN atlas_items i ON i.uid=r.uid AND i.rev=r.rev').all().map(r=>[r.uid,JSON.parse(r.check_json)]));
@@ -49,6 +49,8 @@ export class Knowledge{
  candidates(){
   this.importDecisions();
   const result=[];
+  const now=Date.now();
+  for(const [id,until] of this.delayed)if(until<=now)this.delayed.delete(id);
   const hidden=new Set(this.db.prepare("select id,i.json from atlas_items i join atlas_flags f using(uid) where json_extract(f.json,'$.state') in ('dismissed','superseded')").all().map(r=>hash(r.id,JSON.parse(r.json).quote)));
   const raw=this.db.prepare(`SELECT i.uid,i.id,i.rev,i.json,f.json flags FROM atlas_items i
    JOIN sources s ON s.id=i.id AND s.revision=i.rev AND s.kind='chat'
@@ -57,16 +59,21 @@ export class Knowledge{
    ORDER BY s.source_date DESC,i.uid`).all();
   for(const item of raw){
    const r={...item,...JSON.parse(item.json),flags:JSON.parse(item.flags||'{}')};
+   if(this.delayed.has(r.uid))continue;
    if(hidden.has(hash(r.id,r.quote))||r.context?.some(p=>hidden.has(hash(r.id,p.quote))))continue;
    if(r.role==='user'&&screen(r)==='review')result.push(r);
-   if(result.length>=8)break;
+   if(result.length>=this.batch)break;
   }
   return result;
  }
  async review(){
   if(this.owner.active||this.next>Date.now()||this.owner.pref('archive')!=='on')return false;
   const rows=this.candidates();
-  if(!rows.length){this.next=Date.now()+60000;return false;}
+  if(!rows.length){
+   this.next=Math.min(Date.now()+60000,...this.delayed.values());
+   if(!this.delayed.size)this.error='';
+   return false;
+  }
   this.owner.active=true;
   try{
    const valid=[],messages=new Map(),outputs=new Map();
@@ -95,8 +102,19 @@ export class Knowledge{
      }
     }
    });
-   this.error='';this.next=Date.now()+8000;
-  }catch(e){this.error=mask(e.message).slice(0,150);this.next=Date.now()+120000;}
+   if(!this.delayed.size)this.error='';
+   this.batch=Math.min(8,this.batch+1);
+   this.next=Date.now()+8000;
+  }catch(e){
+   this.error=mask(e.message).slice(0,150);
+   this.next=Date.now()+120000;
+   // A transient failure must never mark a candidate reviewed or block all later chats.
+   if(/\b50[234]\b/.test(this.error)){
+    this.batch=Math.max(1,Math.floor(rows.length/2));
+    if(rows.length===1)this.delayed.set(rows[0].uid,Date.now()+300000);
+    else this.next=Date.now()+30000;
+   }
+  }
   finally{this.owner.active=false;}
   return true;
  }
