@@ -133,11 +133,11 @@ export class DialogueIndex{
   });
   return true;
  }
- list(rows,id){
+ list(rows,id,projectId){
   const hidden=new Set(rows.filter(r=>['dismissed','superseded'].includes(r.flags.state)).map(r=>hash(r.id,r.quote)));
   const {docs}=this.owner.docs();
   return this.db.prepare('select d.* from dialogue_maps d join sources s on s.id=d.id and s.revision=d.rev where json_array_length(d.data,\'$.points\')>1 order by s.source_date desc').all().flatMap(r=>{
-   const doc=docs.get(r.id);if(!doc||id&&id!==r.id)return [];
+   const doc=docs.get(r.id);if(!doc||id&&id!==r.id||projectId&&doc.projectId!==projectId)return [];
    const data=JSON.parse(r.data);
    data.points=data.points.filter(p=>!hidden.has(hash(r.id,p.quote)));
    data.history=data.history.filter(q=>!hidden.has(hash(r.id,q)));

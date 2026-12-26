@@ -1,3 +1,4 @@
+import {factScope} from './project-memory.mjs';
 import {mask} from './secrets.mjs';
 import {hash,obj} from './atlas-extract.mjs';
 import {hasReservation,uncertainStatement} from './fact-extraction.mjs';
@@ -133,7 +134,7 @@ export function consolidate(rows){
   // A repeated name never establishes an identity. Only manually linked mentions share a dossier.
   const entity=['person','company'].includes(r.type);
   const scope=entity?r.identity||r.uid:r.type==='profile'?'self':r.id;
-  const id=hash(scope,r.type==='choice'?'fact':r.type,entity?'':clean(r.quote));
+  const id=factScope(r)||hash(scope,r.type==='choice'?'fact':r.type,entity?'':clean(r.quote));
   if(!seen.has(id))seen.set(id,{...r,type:r.type==='choice'?'fact':r.type,key:id,refs:[]});
   const group=seen.get(id);
   if(!group.refs.some(x=>x.id===r.id&&x.quote===r.quote))group.refs.push(r);

@@ -79,7 +79,7 @@ export function mountAtlas({api,toast,openRecord,refresh}){
  }
  function ask(){
   return panel('Спросить у памяти',`<form id="at-ask"><textarea rows="3" style="width:100%" required maxlength="600" name="query" aria-label="Вопрос" placeholder="Например, что мы решили по кабинету?">${esc(query)}</textarea><div class="at-row"><select name="mode" aria-label="Режим">${option('local','Локальный поиск',mode)}${option('semantic','По смыслу · API',mode)}${option('research','Исследование · API',mode)}</select><button class="at-button at-primary" ${busy?'disabled':''}>${busy?'Ищу…':'Спросить'}</button></div></form>`+empty('Поиск по смыслу отправляет модели вопрос для подбора формулировок. Исследование дополнительно отправляет найденные отрывки для анализа. Локальный режим работает без API.'))+
-   (answer?panel('Ход поиска',empty(answer.queries.join(' → '))+answer.warnings.map(empty).join('')+
+   (answer?panel('Ход поиска',empty(answer.literal?'Точное совпадение':('Поиск по записям · Подходящих обсуждений '+(answer.matchedThreads||0)))+empty(answer.queries.join(' → '))+answer.warnings.map(empty).join('')+
     answer.findings.map(f=>`<p>${esc(f.interpretation)}</p>${quote({...answer.sources[f.index],quote:f.quote})}`).join('')+
     (answer.mode==='research'&&!answer.findings.length?empty('Подкреплённых цитатами выводов нет. Ниже результаты поиска.'):''))+
     panel('Контекст',answer.context.evidence.map(quote).join('')+empty(answer.context.warning))+
@@ -103,6 +103,7 @@ export function mountAtlas({api,toast,openRecord,refresh}){
  function queue(){
   const s=data.status;
   return panel('Локальный индекс',`<p>${s.indexed} из ${s.total} записей · ${s.items} наблюдений</p><p>Разобрано диалогов · ${s.dialogues?.done||0} из ${s.dialogues?.total||0}</p>`)+
+   (data.library.checks?panel('Проверка ссылок',empty(`Обсуждения · ${data.library.checks.threads} · Выдержки · ${data.library.checks.quotes} · Решения и условия · ${data.library.checks.decisions} · С несколькими источниками · ${data.library.checks.grouped}`)+empty(`Связей без цитаты в карточке · ${data.library.checks.missing}`)):'')+
    panel('Разбор переписок через API',`<p>Готово пакетов · ${s.done} из ${s.eligible} доступных</p><div class="at-bar"><i style="width:${100*s.done/Math.max(1,s.eligible)}%"></i></div><p>Без карточки, вне обработки · ${s.waiting}</p><p class="at-sub">${s.working?'Запрос выполняется':s.enabled?'Автообработка включена':'На паузе'} · В очередь попадают фразы владельца из переписок с карточками. Пропускаются цитаты, условия и распознанные секреты. Проверено повторно · ${data.library.reviewed}. Ожидают сверки · ${data.library.waiting}. Расходы доступны в настройках.</p>${s.error?empty(s.error):''}${data.library.error?empty(data.library.error):''}<div class="at-row">${button(s.enabled?'Приостановить':'Включить API','archive')}${button('Обновить','reload')}</div>`);
  }
  function render(){
@@ -126,6 +127,12 @@ export function mountAtlas({api,toast,openRecord,refresh}){
       current={mode,id,project:payload,from:current.mode==='list'?current.id:'',filter:mode==='list'?current.filter||'':''};
      }
      render();root.scrollIntoView({block:'start'});return;
+    }
+    if(at==='company-name'){
+     const item=data.rows.find(r=>r.uid===id);
+     const value=prompt('Как показывать это название в этом проекте? Пустая строка вернёт исходное название. Текст источников останется прежним.',item?.alias||item?.subject||'');
+     if(value===null)return;
+     await post(at,{uid:id,value});current={};return await load(page);
     }
     if(at==='speaker'){
      el.parentElement.innerHTML=choices(await post('speaker',{uid:id}),id,esc);

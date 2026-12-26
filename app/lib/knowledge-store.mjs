@@ -1,3 +1,4 @@
+import {timelines,patterns,dossier,changePaths} from './project-memory.mjs';
 import {classify,screen,inspectBatch,consolidate} from './knowledge.mjs';
 import {mask} from './secrets.mjs';
 import {hash} from './atlas-extract.mjs';
@@ -106,19 +107,26 @@ export class Knowledge{
    .map(g=>({id:g[0].projectId,label:g[0].project,count:g.length,latest:g[0].date,example:g[0].title}))
    .sort((a,b)=>String(b.latest).localeCompare(String(a.latest))||b.count-a.count);
   // A name index is for navigation only. It never asserts two references are to the same person.
-  const names=groupBy(pages.filter(p=>methods.includes(p.type)),p=>JSON.stringify([p.type,p.subject.toLowerCase()])).map(g=>({
-   label:g[0].subject,type:g[0].type,keys:g.map(p=>p.key),records:new Set(g.flatMap(p=>p.refs.map(r=>r.id))).size
+  const names=groupBy(pages.filter(p=>methods.includes(p.type)),p=>JSON.stringify([p.type,(p.alias||p.subject).toLowerCase()])).map(g=>({
+   label:g[0].alias||g[0].subject,type:g[0].type,keys:g.map(p=>p.key),records:new Set(g.flatMap(p=>p.refs.map(r=>r.id))).size
   }));
   const edges=pages.flatMap(g=>g.refs.filter(r=>r.edge).map(r=>({...r.edge,key:g.key,title:r.title,project:r.project,date:r.date})));
-  const dialogues=this.owner.dialogues.list(rows).map(({points,history,...d})=>({...d,count:points.length,
+  const threads=this.owner.dialogues.list(rows);
+  const dialogues=threads.map(({points,history,...d})=>({...d,count:points.length,onlyQuestions:points.every(p=>p.kind==='question'),
    changes:points.filter(x=>['update','cancel'].includes(x.kind)).length}));
-  return {pages,projects,names,edges,dialogues,waiting:all.filter(r=>r.status==='pending').length,error:this.error||'',
+  const checks={threads:threads.length,quotes:threads.reduce((n,t)=>n+t.points.length,0),
+   decisions:pages.filter(p=>p.type==='fact').length,grouped:pages.filter(p=>p.type==='fact'&&p.refs.length>1).length,
+   missing:edges.filter(e=>!pages.some(p=>p.key===e.key&&p.refs.some(r=>r.id===e.source&&r.quote===e.quote))).length};
+  return {checks,changes:changePaths(threads),patterns:patterns(threads),timelines:timelines(pages),pages,projects,names,edges,dialogues,waiting:all.filter(r=>r.status==='pending').length,error:this.error||'',
    reviewed:this.db.prepare('SELECT count(*) n FROM knowledge_reviews').get().n};
  }
  project(projectId){
   const docs=[...this.owner.docs().docs.values()].filter(d=>d.projectId===projectId&&projectId.startsWith('project:'));
   if(!docs.length)throw Error('Проект изменился. Обновите список.');
-  const selected=new Set(),highlights=[];
+  const rows=this.owner.rows().filter(r=>r.projectId===projectId);
+  const threads=this.owner.dialogues.list(rows,null,projectId);
+  const selected=new Set(rows.filter(r=>['dismissed','superseded'].includes(r.flags.state)).map(r=>hash(r.quote))),highlights=[];
+  for(const d of threads)for(const q of d.history)selected.add(hash(q));
   for(const d of docs){
    const card=this.owner.views.guide(d);
    for(const item of card?.items||[]){
@@ -133,7 +141,7 @@ export class Knowledge{
    }
    if(highlights.length>=12)break;
   }
-  return {name:docs[0].project,docs,highlights};
+  return {name:docs[0].project,docs,highlights,sections:dossier(threads,highlights)};
  }
 }
 function groupBy(array,get){const m=new Map();for(const r of array){const k=get(r);if(!m.has(k))m.set(k,[]);m.get(k).push(r);}return [...m.values()];}
