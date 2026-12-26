@@ -1,6 +1,6 @@
 # Experimental ChatGPT Dots import
 
-[Main README](../README.md) | [Russian snapshot guide](../DOTS.md)
+[Main README](../README.en.md) | [Russian snapshot guide](../DOTS.md)
 
 SecondBrain can import locally supplied Dot conversations. It does not expose a public write endpoint or bundle a Dots API collector. Use a user-authorized producer that can read the original text, dates, stable conversation IDs and message IDs. If your Dot cannot obtain these reliably, stop.
 

@@ -1,111 +1,186 @@
 # SecondBrain
 
-**Your AI memory, across models. Your data, on your machine.**
+**Русский** · [English](README.en.md) · [Установка](START_HERE.md) · [Документация](docs/README.md)
 
-English | [Русский](README.ru.md)
+**Общая память для ваших ИИ-ассистентов. Хранится на вашем компьютере.**
 
-You spend months working with an AI assistant. It learns about your projects, clients, plans and decisions. Then you switch models, lose access to an account, or start a new chat. Suddenly you have to explain everything again.
+Обсудили условия с клиентом в ChatGPT, а через неделю продолжили работу в Claude? Спросите, на чём остановились. Подключённый ассистент найдёт нужный разговор в SecondBrain и покажет, откуда взял ответ.
 
-SecondBrain is an open-source, local-first memory system for AI assistants. It collects conversations, notes, emails and documents into a searchable database and makes that knowledge available through the Model Context Protocol (MCP).
+## Что можно подключить
 
-Use it for software projects, running a business, learning or simply managing several parts of your life.
+- чаты **ChatGPT** и **Claude** прямо из аккаунта, каждые 15 минут (вход один раз в отдельном окне);
+- сессии **Codex** и **Claude Code**;
+- локальные диалоги **Antigravity** ([подключение](docs/ANTIGRAVITY.md));
+- экспериментальный импорт текстовой истории **ChatGPT Dots** ([инструкция](DOTS.md));
+- заметки **Obsidian** или любую папку с `.md`;
+- **почту** Gmail и Яндекс (только чтение, по паролю приложения);
+- вложения из чатов и почты, а также файлы из `Inbox/Files`.
 
-## Why SecondBrain?
+## Как ассистенты получают доступ к памяти
 
-- **Keep context across AI tools.** Bring your past work into a new conversation without repeating your story.
-- **Remember decisions and their sources.** Ask why a choice was made, what you promised a client, or where you left off. Retrieve the original dated record.
-- **Collect automatically.** Supported connectors run in the background once configured. Use your normal tools as usual.
-- **Search without paying for inference.** Local SQLite and BM25 full-text retrieval work without an LLM API key. English and Russian are supported.
-- **Own your archive.** The database, index and collected files are stored locally. Notes can be imported from Obsidian without mirroring the database back to it.
-- **Keep facts grounded.** Optional AI-generated memory cards connect summaries and extracted facts to evidence. Review original records when accuracy matters.
+- **Claude Code, Codex, Cursor** на этом компьютере подключаются одной командой;
+- **ChatGPT и Claude** в браузере и на телефоне подключаются как коннектор через защищённый шлюз:
+  вход по OAuth, каждое подключение подтверждаете вы, доступ только на чтение.
 
-## Supported sources
+> **Поиск работает без API-ключа.** Если включить автоматические карточки, выбранная модель получит содержимое записей для обработки. Расходы зависят от объёма архива и тарифа провайдера. [Как настроить модель](docs/MODEL.md)
 
-| Source | Collection method |
-| --- | --- |
-| ChatGPT and Claude | Account connection through a dedicated browser; periodic collection |
-| Codex and Claude Code | Local session files |
-| Antigravity | Local text transcripts; [setup](docs/ANTIGRAVITY.en.md) |
-| ChatGPT Dots | Experimental local snapshot or incremental text import; [setup](docs/DOTS.en.md) |
-| Obsidian / Markdown | Read-only import from a selected notes folder |
-| Gmail and Yandex Mail | Read-only IMAP collection |
-| Documents and attachments | Common text formats; optional local OCR and speech recognition |
-| Telegram | Optional user-configured bot; [setup](docs/TELEGRAM.en.md) |
+## Зачем вам второй мозг
 
-Dots support requires an authorized way to obtain original messages with stable IDs. The importer is implemented and tested; automatic retrieval from the Dots service is not built in. Attachments and alternative branches are not included in the Dots text adapter.
+### Нейросети перестают быть «золотыми рыбками»
+- **Не нужно каждый раз рассказывать о себе.** Новый чат сразу знает ваши проекты, клиентов, стек,
+  прошлые решения: он сам находит их в базе, прежде чем ответить.
+- **Одна память на все нейросети.** Что обсуждали в ChatGPT, знает Claude. Что решили в Claude, видит Codex.
+  Можно спокойно переходить между моделями и не терять контекст.
+- **Не зависите от одной компании.** История ваших чатов хранится у вас, а не только в аккаунте сервиса.
+  Сменили подписку, потеряли доступ, сервис закрылся — память осталась.
+- **Ответы с источником.** Нейросеть указывает дату и откуда взят факт: «ChatGPT, 14 нояб.», «письмо от …».
+  Это легко проверить, а не верить на слово.
 
-## How it works
+### Меньше выдумок
+- **Факты подтверждены дословными цитатами.** Каждый пункт карточки привязан к точной фразе из оригинала,
+  программа проверяет её сама. Без цитаты пункт в базу не попадает.
+- **Совет ≠ решение.** База различает, что сказали вы, что предложил ассистент и что ассистент якобы
+  сделал. Нейросеть не выдаст свой старый совет за ваше решение.
+- **«Не нашёл» вместо фантазий.** Если в базе ничего нет, нейросеть так и скажет, а не придумает.
 
-```mermaid
-flowchart TD
-    A["AI chats and sessions"] --> B["Local collectors"]
-    C["Notes, email and files"] --> B
-    B --> D["SQLite archive and search index"]
-    D --> E["Local dashboard"]
-    D --> F["MCP: search and read"]
-    F --> G["Your AI assistants"]
+### Всё ваше в одном месте и находится за секунду
+- **Чаты, почта, заметки и документы в одном поиске.** Можно найти ответ, даже если вы забыли,
+  где его видели — в ChatGPT, Claude, письме или PDF из переписки.
+- **Поиск понимает русский.** «Договор» найдёт «договора» и «договором». Можно искать и по-английски.
+- **Мгновенно и бесплатно.** Поиск работает без нейросети, за доли секунды, даже без интернета.
+- **Автоматический сбор.** После подключения чаты, почта и сессии обновляются каждые 15 минут.
+- **Видна вся картина.** Обзор, проекты и граф связей показывают, что вы обсуждали и как темы связаны между собой.
+- **Автопроекты.** Чаты вне проектов, письма и заметки модель сама раскладывает по вашим проектам — «Продажи»,
+  «Здоровье», название клиента или продукта. Ваш выбор и проекты ChatGPT всегда важнее.
+
+### Польза в работе
+- **Подготовка к встречам и собеседованиям.** «Что я делал на прошлом месте?», «Что мы обещали этому
+  клиенту?» — ответ с датами и цитатами за минуту.
+- **Договорённости не теряются.** Решения из чатов, писем и заметок можно найти и показать.
+- **Быстрый вход в старый проект.** Нейросеть восстановит контекст по прошлым чатам и сессиям Codex и Claude Code.
+- **История решений.** Видно, как менялось мнение: что решили сначала и к чему пришли потом.
+
+### Приватность и контроль
+- **Данные у вас на диске.** Одна база на вашем компьютере (или на вашем сервере). Сервер не открыт в сеть.
+- **Секреты прячутся.** Пароли и ключи, случайно попавшие в переписку, маскируются в любой выдаче.
+- **Удалённый доступ под вашим контролем.** ChatGPT и Claude получают доступ только после вашего
+  подтверждения и только на чтение. Отозвать доступ можно одной командой.
+- **Оригиналы не меняются.** Каждая версия сохраняется, ничего не перезаписывается и не теряется.
+- **Сообщает о сбоях.** Уведомления Windows: нужен вход в ChatGPT, Claude или почту, модель на паузе или
+  исчерпан лимит, не сделалась резервная копия, ChatGPT и Claude перестали видеть базу, мало места на диске.
+- **Открытый код.** Видно, что происходит с вашими данными.
+
+### Дёшево и без привязки
+- **Без подписки.** Поиск, сбор и подключение нейросетей бесплатны.
+- **Подписка остаётся для вас.** Фоновую работу делает отдельная дешёвая модель по API, лимиты ChatGPT Plus или
+  Claude Pro не тратятся. Стоимость зависит от объёма обработки.
+- **Можно и другую модель.** OpenAI, OpenRouter, прокси или Ollama: меняется в настройках за минуту.
+- **Устанавливает нейросеть.** Не нужно разбираться в коде: агент ставит всё по инструкции и проверяет
+  каждый шаг.
+
+## Чем отличается от «просто RAG»
+
+| | |
+|---|---|
+| **Поиск без нейросети** | BM25 и русская морфология (Snowball). Ответ за доли секунды, бесплатно, работает офлайн. |
+| **Карточки с цитатами** | Недорогая модель пишет к каждой записи выжимку. Каждый факт в ней привязан к **дословной цитате** из оригинала с датой. Программа проверяет цитату, а пункт без подтверждения отбрасывает. |
+| **Различает, кто что сказал** | Ваше решение, совет ассистента и отчёт ассистента «я сделал» хранятся раздельно. |
+| **Оригиналы не меняются** | Каждая версия источника сохраняется. Карточка относится к конкретной версии. |
+| **Всё у вас** | Одна база SQLite на вашем диске. Сервер слушает только `127.0.0.1`. Ключи и пароли из переписки маскируются в любой выдаче. |
+| **Модель по API** | API для карточек оплачивается отдельно от подписки на чат. Настройки и ограничения описаны в [руководстве](docs/MODEL.md). |
+
+## Установка: отдайте её нейросети
+
+Обычный чат в браузере программу не установит. Нужен **агент с доступом к компьютеру**: Claude Code,
+вкладка Code в приложении Claude, Codex или Cursor.
+
+1. Скачайте репозиторий (`Code → Download ZIP` или `git clone`) и распакуйте в папку с **коротким путём**,
+   например `Документы\SecondBrain`.
+2. Откройте эту папку в агенте.
+3. Напишите ему:
+
+```text
+Прочитай START_HERE.md и установи SecondBrain по шагам. После каждого шага показывай результат проверки.
 ```
 
-Search returns relevant records; open the original for evidence, dates and context. Optional background processing creates searchable memory cards and groups records by project. The assistant can retrieve your context before answering.
+Агент проверит Node.js и Python, прогонит тесты и проверку на демо-данных. Затем он настроит
+автозапуск, подключит Claude Code и Codex и поможет войти в ChatGPT, Claude и почту. Если хотите,
+он подключит базу и к ChatGPT и claude.ai.
 
-## Quick start
+Требования: **Windows 10/11**, **Node.js 24+**, **Python 3.10+**. Для ChatGPT и claude.ai нужен ещё
+бесплатный **Tailscale**. На macOS и Linux ядро тоже работает, см. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-The main desktop setup targets Windows 10/11. The core also runs on macOS and Linux, but browser collection and automatic startup need platform-specific setup.
+## Вручную, если хочется самому
 
-Requirements: Node.js 24+ and Python 3.10+.
-
-```sh
-git clone https://github.com/CorpSaviorov/SecondBrain.git
-cd SecondBrain
-npm run setup
-npm test
-npm run check
-npm start
+```powershell
+npm run setup        # пакеты для почты и окно входа в ChatGPT/Claude
+npm test             # автоматические тесты
+npm run check        # запуск на демо-данных во временной базе: должно быть «всё работает»
+npm start            # сервер: http://127.0.0.1:8877
 ```
 
-Open [http://127.0.0.1:8877](http://127.0.0.1:8877) to see the dashboard and connect your sources. The demo check uses fictional data in a temporary database.
+Подключение к Claude Code и Codex:
 
-Use Claude Code, Codex or another agent with local file access to help with installation. See the [detailed setup guide](START_HERE.en.md) for all components and verification steps.
-
-### Connect your AI assistant
-
-With the server running, connect Claude Code or Codex via MCP:
-
-```sh
+```powershell
 claude mcp add --transport http --scope user secondbrain http://127.0.0.1:8877/mcp
 codex mcp add secondbrain --url http://127.0.0.1:8877/mcp
 ```
 
-Other MCP clients can use the same local endpoint. For web-based ChatGPT and Claude, the optional gateway supports OAuth and owner-approved, read-only access. Read the [remote access guide](docs/REMOTE.en.md) before enabling it. Connector availability depends on the client and subscription.
+ChatGPT и claude.ai через шлюз — шаг 7 в [START_HERE.md](START_HERE.md):
 
-A useful assistant instruction:
+```powershell
+npm run setup:gateway; npm run check:gateway; npm run gateway:setup
+npm run gateway        # затем: tailscale funnel --bg 8787, коннектор в чате, npm run gateway:approve
+```
 
-> Before answering questions about my projects, clients, plans or past decisions, search SecondBrain with brain_search. Read the original record with brain_get_record when needed. Use brain_overview for a high-level map. Cite the source and date, and say when evidence is missing.
+### Telegram (необязательно)
 
-## Privacy and limitations
+По умолчанию Telegram отключён. Чтобы получать сообщения, [настройте своего бота и подтвердите чаты](docs/TELEGRAM.md).
 
-- Local storage is the default. Do not commit the store/ directory, credentials or personal logs.
-- Account collectors depend on the providers' web interfaces. Changes can interrupt collection; the official export importer is a fallback.
-- Collection and search work without a paid LLM API key. Optional automatic cards need a separately configured model API and may transmit relevant record content to that provider. Review the settings before enabling it.
-- Remote MCP access sends retrieved context to the connected AI client. Only enable remote access if you need it and trust the client.
-- Search and extraction are imperfect. Check the original source for important decisions. Dots imports require a trusted message producer and cannot independently prove that every message was supplied.
-- The desktop UI is currently in Russian. Setup and documentation are available in English and Russian; UI localization is welcome through contributions.
+## Как обрабатываются файлы
 
-## Documentation
+SecondBrain обрабатывает файлы из ChatGPT, Claude, почты и локальной папки в одном модуле.
+Он сам определяет формат, сохраняет извлечённый текст целиком и добавляет его в поиск. Через MCP
+`brain_search` находит вложение, а `brain_get_record` с `attachment_id` и `next_offset` читает полный текст порциями.
+Файл, прикреплённый в чате Claude или ChatGPT, попадёт в эту цепочку, когда сборщик подключённого аккаунта
+увидит вложение и получит его содержимое. Для файла, который сервис больше не отдаёт, есть `Inbox/Files`.
 
-[English / Русский documentation index](docs/README.md)
+- **PDF, Word, Excel и PowerPoint.** Извлекаются страницы, текст, таблицы или ячейки, слайды и заметки
+  докладчика. Полностью извлечённые PDF из чатов и папки импорта занимают место только как текст и индекс.
+  Если часть страниц осталась нечитаемой, хранится и исходник. Почтовые вложения сохраняются
+  по правилам этих источников. Графику в документах можно открыть в сохранённом оригинале.
+- **TXT, Markdown, CSV, TSV, HTML, JSON, XML, YAML, SRT и VTT.** Текст сохраняется целиком.
+- **Сканы, изображения, аудио и видео.** OCR и распознавание речи работают локально при наличии
+  соответствующих программ. У расшифровок есть таймкоды. В видео дополнительно ищется текст на
+  кадрах через заданные интервалы; оригинал сохраняется. Распознавание может ошибаться.
 
-## Contribute
+Детали форматов, настройки локальных инструментов и лимиты описаны в [docs/ATTACHMENTS.md](docs/ATTACHMENTS.md).
 
-Issues, bug reports and pull requests are welcome. Use the fictional data in demo/ when reproducing problems. Please never include personal chat logs, credentials or databases in an issue or pull request.
+## Что внутри
 
-- [Report an issue or suggest an integration](https://github.com/CorpSaviorov/SecondBrain/issues)
-- [Browse the source](app/)
-- [Russian README](README.ru.md)
-- [Architecture](docs/ARCHITECTURE.en.md)
+```
+README.md         вы здесь
+START_HERE.md     пошаговая установка для нейросети, с проверкой каждого шага
+AI_GUIDE.md       как нейросеть должна пользоваться базой (промпт и правила)
+app/              приложение: сервер, веб-панель, сборщики, обработка карточек
+gateway/          шлюз для ChatGPT и claude.ai (OAuth, подтверждение владельца, только чтение)
+docs/             архитектура, удалённый доступ и инструкции по подключению источников
+deploy/           службы systemd и конфиг Caddy для сервера на Linux
+demo/             выдуманные чаты и заметка для проверки
+store/            появится после первого запуска: ваша база (в git не попадает)
+```
 
-If keeping your AI memory independent of a single provider matters to you, consider starring the project.
+## Честно об ограничениях
 
-## License
+- Автозапуск и окно входа рассчитаны на Windows.
+- ChatGPT и claude.ai видят базу, только пока компьютер с ней включён. Чтобы база работала
+  круглосуточно, её можно перенести на VPS: [docs/REMOTE.md](docs/REMOTE.md).
+- Сбор чатов из аккаунта читает их так же, как сайт в браузере. Если сервис поменяет свой внутренний
+  формат, сбор может временно сломаться. Тогда остаётся официальная выгрузка (`npm run import`).
+- Свои коннекторы в ChatGPT доступны не на всех тарифах.
+- Для карточек нужен отдельный API-ключ модели — так фоновая работа не съедает лимиты вашей подписки ChatGPT или
+  Claude. Поиск и сбор работают без ключа модели.
 
-[MIT](LICENSE)
+## Лицензия
+
+MIT. Пользуйтесь, меняйте, делитесь.
