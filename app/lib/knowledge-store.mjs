@@ -1,3 +1,4 @@
+import {inspectDecisions,projectDecisions,optionQuestion,outsideProject,localChoice} from './decision-brief.mjs';
 import {timelines,patterns,dossier,changePaths} from './project-memory.mjs';
 import {classify,screen,inspectBatch,consolidate} from './knowledge.mjs';
 import {mask} from './secrets.mjs';
@@ -17,7 +18,15 @@ export class Knowledge{
   const history=new Map(this.db.prepare("select id,json_extract(data,'$.history') h from dialogue_maps where json_array_length(data,'$.history')>0").all().map(r=>[r.id,new Set(JSON.parse(r.h))]));
   return rows.map(r=>{
    const blocked=history.get(r.id)?.has(r.quote)||r.context&&hidden.has(hash(r.id,r.quote))||r.context?.some(p=>hidden.has(hash(r.id,p.quote)));
-   return classify(blocked?{...r,historical:true}:r,checks.get(r.uid));
+   let check=checks.get(r.uid);
+   const excluded=r.origin==='brief'&&outsideProject(r);
+   if(excluded)check={ok:false,reason:'outside',kind:excluded};
+   if(!blocked&&r.origin==='brief'&&r.source==='option'&&check?.ok){
+    const original=this.db.prepare('select messages from versions where source_id=? and revision=?').get(r.id,r.revision);
+    const question=optionQuestion(r,JSON.parse(original?.messages||'[]'));
+    if(question)check={...check,question,limited:localChoice(question),summary:r.quote};
+   }
+   return classify(blocked?{...r,historical:true}:r,check);
   });
  }
  importDecisions(){
@@ -52,14 +61,27 @@ export class Knowledge{
   const now=Date.now();
   for(const [id,until] of this.delayed)if(until<=now)this.delayed.delete(id);
   const hidden=new Set(this.db.prepare("select id,i.json from atlas_items i join atlas_flags f using(uid) where json_extract(f.json,'$.state') in ('dismissed','superseded')").all().map(r=>hash(r.id,JSON.parse(r.json).quote)));
-  const raw=this.db.prepare(`SELECT i.uid,i.id,i.rev,i.json,f.json flags FROM atlas_items i
+  const raw=this.db.prepare(`SELECT i.uid,i.id,i.rev,i.json,f.json flags,r.check_json prior FROM atlas_items i
    JOIN sources s ON s.id=i.id AND s.revision=i.rev AND s.kind='chat'
    LEFT JOIN atlas_flags f USING(uid) LEFT JOIN knowledge_reviews r ON r.uid=i.uid AND r.rev=i.rev
-   WHERE r.uid IS NULL AND EXISTS (SELECT 1 FROM cards c WHERE c.source_id=i.id AND c.revision=i.rev AND (card_key='full' OR card_key LIKE 'part:%'))
-   ORDER BY s.source_date DESC,i.uid`).all();
+   WHERE (r.uid IS NULL OR json_extract(r.check_json,'$.reason')='draft' OR json_extract(r.check_json,'$.retry')=1
+    OR (json_extract(r.check_json,'$.version') IN (2,3) AND json_extract(r.check_json,'$.reason') IN ('scope','number','polarity','anchor','name','summary'))) AND EXISTS (SELECT 1 FROM cards c WHERE c.source_id=i.id AND c.revision=i.rev AND (card_key='full' OR card_key LIKE 'part:%'))
+   ORDER BY r.uid IS NOT NULL DESC,CASE WHEN json_extract(i.json,'$.origin')='brief' THEN 1 ELSE 0 END DESC,s.source_date DESC,i.uid`).all();
+  let docs;
   for(const item of raw){
    const r={...item,...JSON.parse(item.json),flags:JSON.parse(item.flags||'{}')};
    if(this.delayed.has(r.uid))continue;
+   if(r.origin==='brief'){
+    docs??=this.owner.docs().docs;
+    const doc=docs.get(item.id);
+    if(!doc?.projectId?.startsWith('project:')||outsideProject({...r,title:doc.title}))continue;
+    if(item.prior){
+     const prior=JSON.parse(item.prior);
+     if(prior.reason==='draft')r.draft=prior;
+     else r.repair=prior.reason;
+    }
+   }
+   if(result.length&&((r.origin==='brief')!==(result[0].origin==='brief')||!!r.draft!==!!result[0].draft))continue;
    if(hidden.has(hash(r.id,r.quote))||r.context?.some(p=>hidden.has(hash(r.id,p.quote))))continue;
    if(r.role==='user'&&screen(r)==='review')result.push(r);
    if(result.length>=this.batch)break;
@@ -85,12 +107,15 @@ export class Knowledge{
     const matches=messages.get(r.id).filter(m=>m.content.includes(r.quote));
     const grounded=p=>messages.get(r.id).some(t=>t.id===p.message_id&&p.offset>=t.offset&&
      t.content.slice(p.offset-t.offset,p.offset-t.offset+p.quote.length)===p.quote&&mask(p.quote)===p.quote);
-    const invalid=r.origin==='dialogue'&&(!grounded(r)||!r.context?.length||!r.context.every(grounded));
-    if(invalid||matches.length!==1||mask(r.quote)!==r.quote)outputs.set(r.uid,{ok:false,reason:'ambiguous'});
+    const brief=r.origin==='brief';
+    const invalid=(brief||r.origin==='dialogue')&&(!grounded(r)||!brief&&!r.context?.length||!r.context?.every(grounded));
+    if(invalid||!brief&&matches.length!==1||mask(r.quote)!==r.quote)outputs.set(r.uid,{ok:false,reason:'ambiguous'});
     else valid.push({...r,date:matches[0].time?.slice?.(0,10)});
    }
    if(valid.length){
-    const checks=await inspectBatch(this.owner.provider,valid);
+    const checks=valid[0].origin==='brief'
+     ?await inspectDecisions(this.owner.provider,valid,!!valid[0].draft)
+     :await inspectBatch(this.owner.provider,valid);
     valid.forEach((v,i)=>outputs.set(v.uid,checks[i]));
    }
    this.owner.store.transaction(()=>{
@@ -104,7 +129,7 @@ export class Knowledge{
    });
    if(!this.delayed.size)this.error='';
    this.batch=Math.min(8,this.batch+1);
-   this.next=Date.now()+8000;
+   this.next=Date.now()+(rows[0].origin==='brief'?1500:8000);
   }catch(e){
    this.error=mask(e.message).slice(0,150);
    this.next=Date.now()+120000;
@@ -112,7 +137,7 @@ export class Knowledge{
    if(/\b50[234]\b/.test(this.error)){
     this.batch=Math.max(1,Math.floor(rows.length/2));
     if(rows.length===1)this.delayed.set(rows[0].uid,Date.now()+300000);
-    else this.next=Date.now()+30000;
+    if(rows.length>1||rows[0].origin==='brief')this.next=Date.now()+30000;
    }
   }
   finally{this.owner.active=false;}
@@ -121,8 +146,11 @@ export class Knowledge{
  library(rows){
   const all=this.classify(rows);
   const pages=consolidate(all);
+  const briefs=all.filter(r=>r.origin==='brief'&&r.projectId?.startsWith('project:'));
+  const briefStats=projectDecisions(briefs).stats;
+  const counts=new Map(groupBy(briefs,r=>r.projectId).map(g=>[g[0].projectId,projectDecisions(g).items.length]));
   const projects=groupBy([...this.owner.docs().docs.values()].filter(d=>d.projectId.startsWith('project:')),d=>d.projectId)
-   .map(g=>({id:g[0].projectId,label:g[0].project,count:g.length,latest:g[0].date,example:g[0].title}))
+   .map(g=>({id:g[0].projectId,label:g[0].project,briefs:counts.get(g[0].projectId)||0,count:g.length,latest:g[0].date,example:g[0].title}))
    .sort((a,b)=>String(b.latest).localeCompare(String(a.latest))||b.count-a.count);
   // A name index is for navigation only. It never asserts two references are to the same person.
   const names=groupBy(pages.filter(p=>methods.includes(p.type)),p=>JSON.stringify([p.type,(p.alias||p.subject).toLowerCase()])).map(g=>({
@@ -135,7 +163,7 @@ export class Knowledge{
   const checks={threads:threads.length,quotes:threads.reduce((n,t)=>n+t.points.length,0),
    decisions:pages.filter(p=>p.type==='fact').length,grouped:pages.filter(p=>p.type==='fact'&&p.refs.length>1).length,
    missing:edges.filter(e=>!pages.some(p=>p.key===e.key&&p.refs.some(r=>r.id===e.source&&r.quote===e.quote))).length};
-  return {checks,changes:changePaths(threads),patterns:patterns(threads),timelines:timelines(pages),pages,projects,names,edges,dialogues,waiting:all.filter(r=>r.status==='pending').length,error:this.error||'',
+  return {checks,briefStats,changes:changePaths(threads),patterns:patterns(threads),timelines:timelines(pages),pages,projects,names,edges,dialogues,waiting:all.filter(r=>r.status==='pending').length,error:this.error||'',
    reviewed:this.db.prepare('SELECT count(*) n FROM knowledge_reviews').get().n};
  }
  project(projectId){
@@ -159,7 +187,7 @@ export class Knowledge{
    }
    if(highlights.length>=12)break;
   }
-  return {name:docs[0].project,docs,highlights,sections:dossier(threads,highlights)};
+  return {name:docs[0].project,decisions:projectDecisions(this.classify(rows)),docs,highlights,sections:dossier(threads,highlights)};
  }
 }
 function groupBy(array,get){const m=new Map();for(const r of array){const k=get(r);if(!m.has(k))m.set(k,[]);m.get(k).push(r);}return [...m.values()];}

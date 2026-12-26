@@ -1,3 +1,4 @@
+import {decisionCandidates} from './decision-brief.mjs';
 import {turns} from './dialogue-evidence.mjs';
 import {sentences,localFact,quotedContext,uncertainStatement,keyFor} from './fact-extraction.mjs';
 import {mask} from './secrets.mjs';
@@ -109,23 +110,38 @@ export class DialogueIndex{
    CREATE TRIGGER IF NOT EXISTS dialogue_card_added AFTER INSERT ON cards WHEN NEW.card_key IN ('full','synthesis') BEGIN DELETE FROM dialogue_maps WHERE id=NEW.source_id AND rev=NEW.revision; END;
    CREATE TRIGGER IF NOT EXISTS dialogue_card_changed AFTER UPDATE OF payload ON cards WHEN NEW.card_key IN ('full','synthesis') BEGIN DELETE FROM dialogue_maps WHERE id=NEW.source_id AND rev=NEW.revision; END;
    CREATE TRIGGER IF NOT EXISTS dialogue_card_deleted AFTER DELETE ON cards WHEN OLD.card_key IN ('full','synthesis') BEGIN DELETE FROM dialogue_maps WHERE id=OLD.source_id AND rev=OLD.revision; END;`);
-  this.next=this.db.prepare(`SELECT s.id,s.revision rev FROM sources s LEFT JOIN dialogue_maps d ON d.id=s.id AND s.revision=d.rev WHERE s.kind='chat' AND d.id IS NULL ORDER BY s.source_date DESC LIMIT 1`);
+  if(!this.db.prepare('pragma table_info(dialogue_maps)').all().some(c=>c.name==='brief_version'))
+   this.db.exec('ALTER TABLE dialogue_maps ADD COLUMN brief_version INTEGER NOT NULL DEFAULT 0');
+  for(const [event,row] of [['INSERT','NEW'],['UPDATE OF payload','NEW'],['DELETE','OLD']]){
+   this.db.exec(`CREATE TRIGGER IF NOT EXISTS dialogue_parts_${event.split(' ')[0]} AFTER ${event} ON cards
+    WHEN ${row}.card_key LIKE 'part:%' BEGIN DELETE FROM dialogue_maps WHERE id=${row}.source_id AND rev=${row}.revision; END;`);
+  }
+  this.next=this.db.prepare(`SELECT s.id,s.title,s.revision rev FROM sources s LEFT JOIN dialogue_maps d ON d.id=s.id AND s.revision=d.rev WHERE s.kind='chat' AND (d.id IS NULL OR d.brief_version<>2) ORDER BY s.source_date DESC LIMIT 1`);
  }
  step(){
   const row=this.next.get();if(!row)return false;
   const v=this.db.prepare('select messages from versions where source_id=? and revision=?').get(row.id,row.rev);
   const items=this.db.prepare("select payload from cards where source_id=? and revision=? and card_key in ('full','synthesis')").all(row.id,row.rev);
   const hints=items.flatMap(c=>(JSON.parse(c.payload).items||[]).flatMap(i=>(i.evidence||[]).filter(e=>e.role==='user').map(e=>({kind:i.kind,quote:e.quote}))));
-  const {points,turns,history,candidates,updates}=buildDialogue(JSON.parse(v?.messages||'[]'),hints);
+  const messages=JSON.parse(v?.messages||'[]');
+  const {points,turns,history,candidates,updates}=buildDialogue(messages,hints);
   const data={turns,points,history};
   const derived=[...updates.map(x=>({...x,literal:true})),...candidates].map(({point:p,context,literal})=>({
    type:'choice',origin:'dialogue',role:'user',field:literal?p.field:'решение в диалоге',subject:p.subject||'self',value:p.value||'',
    time:p.time,quote:p.quote,context,offset:p.offset,message_id:p.message_id,literal:!!literal
   }));
+  const cards=this.db.prepare(`SELECT card_key,payload FROM cards WHERE source_id=? AND revision=?
+   AND (card_key IN ('full','synthesis') OR card_key LIKE 'part:%')`).all(row.id,row.rev);
+  if(cards.some(c=>c.card_key!=='synthesis')){
+   const evidence=cards.flatMap(c=>(JSON.parse(c.payload).items||[]).filter(i=>i.kind==='accepted_decision').flatMap(i=>i.evidence||[]));
+   for(const p of decisionCandidates(messages,evidence,row.title)){
+    if(!history.includes(p.quote))derived.push({...p,type:'choice',origin:'brief',role:'user',field:'решение проекта',subject:'self',value:''});
+   }
+  }
   this.owner.store.transaction(()=>{
    if(!this.db.prepare("select 1 from sources where id=? and revision=?").get(row.id,row.rev))return;
-   this.db.prepare('insert or replace into dialogue_maps values(?,?,?)').run(row.id,row.rev,JSON.stringify(data));
-   const previous=this.db.prepare("select uid,json from atlas_items where id=? and rev=? and json_extract(json,'$.origin')='dialogue'").all(row.id,row.rev);
+   this.db.prepare('insert or replace into dialogue_maps(id,rev,data,brief_version) values(?,?,?,2)').run(row.id,row.rev,JSON.stringify(data));
+   const previous=this.db.prepare("select uid,json from atlas_items where id=? and rev=? and json_extract(json,'$.origin') IN ('dialogue','brief')").all(row.id,row.rev);
    const keep=new Set(derived.map(i=>hash(i)));
    for(const p of previous)if(!keep.has(hash(JSON.parse(p.json))))this.db.prepare('delete from atlas_items where uid=?').run(p.uid);
    this.owner.save(row,derived);
@@ -145,6 +161,6 @@ export class DialogueIndex{
   });
  }
  status(){
-  return this.db.prepare("select count(*) total,count(d.id) done from sources s left join dialogue_maps d on s.id=d.id and s.revision=d.rev where s.kind='chat'").get();
+  return this.db.prepare("select count(*) total,count(case when d.brief_version=2 then d.id end) done from sources s left join dialogue_maps d on s.id=d.id and s.revision=d.rev where s.kind='chat'").get();
  }
 }

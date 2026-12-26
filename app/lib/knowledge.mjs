@@ -31,6 +31,7 @@ export function screen(r){
  if(r.flags?.state==='dismissed'||r.flags?.state==='superseded')return 'hidden';
  if(r.historical)return 'history';
  if(r.flags?.state==='confirmed')return 'confirmed';
+ if(r.origin==='brief')return r.role==='user'?'review':'fragment';
  if(t==='promise'||t==='call'||t==='skill')return 'separate';
  if(t==='choice'){
   if(r.origin==='dialogue'&&r.literal&&r.context?.length&&r.role==='user'&&!uncertainStatement(q))return 'literal';
@@ -88,12 +89,13 @@ export function edge(r,check){
  if(pred[1].exec(middle)?.[0]!==middle||unsafe.test(r.quote)||hasReservation(r.quote)||uncertainStatement(r.quote))return;
  return {from:r.subject,label:pred[0],to:target,source:r.id,uid:r.uid,date:r.date,quote:r.quote};
 }
-function acceptable(r,c){
- if(c.accept!==true||c.type!==(['choice','fact'].includes(r.type)?'decision':r.type))return false;
- if(typeof c.summary!=='string'||c.summary.length<6||c.summary.length>300||mask(c.summary)!==c.summary)return false;
- if(r.subject!=='self'&&!word(c.summary,r.subject)||r.value&&!word(c.summary,r.value))return false;
- if((c.summary.match(/\d+/g)||[]).some(n=>!r.quote.includes(n)))return false;
- return true;
+function rejectionCode(r,c){
+ if(c.accept!==true)return 'model';
+ if(c.type!==(['choice','fact'].includes(r.type)?'decision':r.type))return 'type';
+ if(typeof c.summary!=='string'||c.summary.length<6||c.summary.length>300||mask(c.summary)!==c.summary)return 'summary';
+ if(r.subject!=='self'&&!word(c.summary,r.subject)||r.value&&!word(c.summary,r.value))return 'anchor';
+ if((c.summary.match(/\d+/g)||[]).some(n=>!r.quote.includes(n)))return 'number';
+ return '';
 }
 export async function inspectBatch(provider,rows){
  const candidates=rows.map(({type,quote,subject,field,value,context,offset},index)=>({
@@ -106,15 +108,18 @@ export async function inspectBatch(provider,rows){
   const list=value.checks.filter(c=>c?.index===index);
   if(list.length!==1)return {ok:false,reason:'incomplete'};
   const c=list[0],r=rows[index];
-  if(!acceptable(r,c))return {ok:false,reason:'rejected'};
+  const code=rejectionCode(r,c);
+  if(code)return {ok:false,reason:'rejected',stage:code==='model'?'model':'validator',code,
+   detail:typeof c.reason==='string'?mask(c.reason).slice(0,200):''};
   // The UI uses verbatim evidence. A model summary never replaces the owner's wording.
   return {ok:true,edge:edge(r,c)};
  });
 }
 export function classify(r,check){
- const why=screen(r);
- const approved=why==='confirmed',visible=approved||why==='literal'||why==='mention'||why==='scoped'||why==='review'&&check?.ok===true;
- const status=approved?'owner':why==='literal'?'literal':why==='review'&&!check?'pending':why==='mention'?'mention':why==='scoped'?'document':visible?'reviewed':'raw';
+ const brief=r.origin==='brief';
+ const why=brief&&!r.projectId?.startsWith('project:')?'unassigned':screen(r);
+ const approved=why==='confirmed',visible=approved||why==='literal'||why==='mention'||why==='scoped'||why==='review'&&check?.ok===true&&(!brief||check.kind==='decision'&&!check.limited);
+ const status=approved?'owner':why==='literal'?'literal':why==='review'&&(!check||check.retry||check.reason==='draft')?'pending':why==='mention'?'mention':why==='scoped'?'document':visible?'reviewed':'raw';
  // Apply today's rules to saved reviews as well as new answers.
  const cached=check?.ok&&check.edge;
  const key=cached&&Object.keys(predicates).find(k=>predicates[k][0]===cached.label);
@@ -125,7 +130,7 @@ export function classify(r,check){
   if(speaker&&/меня зовут\s*$/iu.test(prefix))relation={from:speaker,label:'представился как',to:r.subject,uid:r.uid,source:r.id,quote:r.quote};
   else if(speaker&&/(здравствуйте|спасибо|хорошо|тогда|добрый день),\s*$/iu.test(prefix))relation={from:speaker,label:'обращается к',to:r.subject,uid:r.uid,source:r.id,quote:r.quote};
  }
- return {...r,visible,status,why,edge:relation};
+ return {...r,visible,status,why,edge:relation,...(brief?{decision:check}:{})};
 }
 export function consolidate(rows){
  const seen=new Map();

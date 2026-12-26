@@ -12,7 +12,7 @@ export function memory(data,state,ui){
  const projects=L.projects.filter(p=>find(p.label));
  const dialogues=(L.dialogues||[]).filter(d=>find(d.title)||find(d.project)).sort((a,b)=>Number(a.onlyQuestions)-Number(b.onlyQuestions));
  const names=L.names.filter(p=>find(p.label));
- const pages=L.pages.filter(p=>find([p.subject,p.quote,p.project].join(' ')));
+ const pages=L.pages.filter(p=>find([p.subject,p.quote,p.decision?.question,p.decision?.summary,p.project].join(' ')));
  const row=(action,id,title,detail,aside='')=>`<button type="button" class="km-row" data-at="${action}" data-id="${esc(id)}"><span><strong>${esc(title)}</strong><small>${esc(detail)}</small></span><span class="km-aside">${esc(aside)} <i>›</i></span></button>`;
  const title=(label,note='')=>`<h2>${esc(label)}</h2>${note?empty(note):''}`;
  const back=`<div class="at-row">${button('‹ Память','home')}${state.from?button('‹ К списку','memory-list',state.from):''}</div>`;
@@ -32,8 +32,8 @@ export function memory(data,state,ui){
   return back+title(project.title,'Выдержки из твоих сообщений по порядку. Между ними могут быть пропуски.')+
    (project.projectId?.startsWith('project:')?button('К проекту','memory-project',project.projectId):'')+panel('Ход обсуждения',source(project)+timeline);
  }
- const projectRow=p=>row('memory-project',p.id,p.label,records(p.count),p.latest);
- const headline=r=>r.status==='document'&&/предоплат/iu.test(r.quote)&&/после/iu.test(r.quote)?'Условие оплаты для конкретной презентации':shorten(r.quote,150);
+ const projectRow=p=>row('memory-project',p.id,p.label,records(p.count)+(p.briefs?' · В сводке '+p.briefs:''),p.latest);
+ const headline=r=>r.decision?.ok?shorten([r.decision.question,r.decision.summary].filter(Boolean).join(' '),180):r.status==='document'&&/предоплат/iu.test(r.quote)&&/после/iu.test(r.quote)?'Условие оплаты для конкретной презентации':shorten(r.quote,150);
  const nameRow=n=>row('memory-name',n.keys[0],n.label,mentions(n.keys.length)+' · '+records(n.records),n.keys.length>1?'Сверить':'');
  const pageRow=p=>row('memory-page',p.key,headline(p),[info[p.status],p.project,p.refs.length>1?'Источники · '+p.refs.length:''].filter(Boolean).join(' · '),p.date);
  const list=(key,items,fn,max=6)=>items.slice(0,max).map(fn).join('')+(items.length>max?button('Все · '+items.length,'memory-list',key):'');
@@ -57,12 +57,23 @@ export function memory(data,state,ui){
   return back+(p?panel(types[p.type],p.refs.map(ref).join('')+L.edges.filter(e=>e.key===p.key).map(relation).join('')):empty('Запись скрыта или обновлена.'));
  }
  if(mode==='project'&&project){
+  const {items=[],stats={}}=project.decisions||{};
+  const group=(kind,label)=>{
+   const entries=items.filter(x=>kind==='limited'?x.limited:!x.limited&&x.kind===kind);
+   if(!entries.length)return '';
+   return `<h4>${label} · ${entries.length}</h4>`+entries.map(x=>`<details class="km-decision">
+    <summary><span class="km-tag">${esc(x.topic)} · ${esc(x.refs[0].date||'без даты')}</span><br>${x.question?`<span class="at-sub">${esc(x.question)}</span><br>`:''}${esc(x.summary)}</summary>
+    ${x.refs.map(r=>`<div class="km-ref"><span class="km-tag">${r.source==='option'?'Выбранный ответ':'Твоя реплика'}</span>${quote(r)}${button('Скрыть','dismissed',r.uid)}</div>`).join('')}</details>`).join('');
+  };
+  const brief=panel('Сводка решений',group('decision','Что выбрали')+group('requirement','Что требуется')+group('limited','Для отдельного случая')+
+   empty(items.length?'Раскрой пункт, чтобы увидеть цитату. Дата относится к сообщению. Выполнение нужно проверять отдельно.':'Пока нет решений или требований, прошедших проверку по цитате.')+
+   (stats.pending?empty('На проверке · '+stats.pending):''));
   const sections=(project.sections||[]).map(s=>`<details><summary>${esc(s.label)} · ${s.entries.length}</summary>${s.entries.map(e=>`<div class="km-ref"><blockquote>${esc(e.quote)}</blockquote>${e.refs.map(source).join('')}</div>`).join('')}</details>`).join('');
   const threads=(L.dialogues||[]).filter(d=>d.projectId===id).sort((a,b)=>Number(a.onlyQuestions)-Number(b.onlyQuestions));
-  const highlights=project.highlights,related=L.pages.filter(p=>p.projectId===id&&p.type==='fact');
+  const highlights=project.highlights,related=L.pages.filter(p=>p.projectId===id&&p.type==='fact'&&p.origin!=='brief');
   const doc=r=>`<details><summary><span class="km-tag">${esc(r.date)} · ${kind[r.kind]}</span><br>${esc(r.text)}</summary>${quote(r)}</details>`;
   return back+title(project.name,records(project.docs.length)+' · Последняя запись '+(project.docs[0].date||'без даты'))+
-   `<div class="km-grid"><div>${sections?panel('Обзор проекта',empty('Подборка по твоим сообщениям. Просьбы и обсуждения могут оставаться открытыми.')+sections):''}${related.length?panel('Решения и условия',related.map(pageRow).join('')):''}${panel('Хронология',highlights.map(doc).join('')||empty('Нет выжимок с проверяемыми цитатами. Доступны оригиналы.'))}</div><div>${threads.length?panel('Ход обсуждений',threads.slice(0,4).map(dialogRow).join('')+(threads.length>4?`<details><summary>Ещё · ${threads.length-4}</summary>${threads.slice(4).map(dialogRow).join('')}</details>`:'')):''}${panel('Источники',project.docs.slice(0,8).map(source).join('')+(project.docs.length>8?'<details><summary>Остальные источники</summary>'+project.docs.slice(8).map(source).join('')+'</details>':''))}</div></div>`;
+   `<div class="km-grid"><div>${brief}${sections?panel('Обзор проекта',empty('Подборка по твоим сообщениям. Просьбы и обсуждения могут оставаться открытыми.')+sections):''}${related.length?panel('Решения и условия',related.map(pageRow).join('')):''}${panel('Хронология',highlights.map(doc).join('')||empty('Нет выжимок с проверяемыми цитатами. Доступны оригиналы.'))}</div><div>${threads.length?panel('Ход обсуждений',threads.slice(0,4).map(dialogRow).join('')+(threads.length>4?`<details><summary>Ещё · ${threads.length-4}</summary>${threads.slice(4).map(dialogRow).join('')}</details>`:'')):''}${panel('Источники',project.docs.slice(0,8).map(source).join('')+(project.docs.length>8?'<details><summary>Остальные источники</summary>'+project.docs.slice(8).map(source).join('')+'</details>':''))}</div></div>`;
  }
  const input=`<form class="at-row km-search" id="km-search"><input type="search" class="at-fill" aria-label="Поиск по памяти" placeholder="Проект, человек, решение…" name="q" value="${esc(filter)}"><button class="at-button at-primary">Найти</button>${filter?button('Сбросить','memory-reset'):''}${button('Спросить у памяти','tab','ask')}</form>`;
  if(mode==='list'){

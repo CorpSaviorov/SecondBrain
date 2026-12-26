@@ -172,7 +172,7 @@ export class Atlas extends Index{
  context(query,hits){
   const intent=intents.find(x=>x[1].test(query)),terms=signal(query);
   const related=new Set(hits.map(h=>h.id)),rows=this.rows().filter(x=>x.type!=='promise');
-  const words=x=>signal([x.quote,x.project,x.subject,x.alias,...(x.context||[]).map(c=>c.quote)].join(' '));
+  const words=x=>signal([x.quote,x.decision?.question,x.decision?.summary,x.project,x.subject,x.alias,...(x.context||[]).map(c=>c.quote)].join(' '));
   const matches=this.knowledge.classify(rows).filter(x=>x.visible&&x.status!=='mention'&&(x.type!=='profile'||x.flags.state==='confirmed')).map(x=>[x,common(terms,words(x)).length+(related.has(x.id)&&common(terms,words(x)).length?2:0)])
    .filter(([,n])=>n>0).sort((a,b)=>b[1]-a[1]).slice(0,12).map(([x])=>x);
   return {task:intent?.[0]||'general',profile:this.knowledge.classify(rows).filter(x=>x.visible&&x.type==='profile'&&x.flags.state==='confirmed').slice(0,10),evidence:matches,warning:'Проверяйте контекст. Неподтверждённые записи — кандидаты, совпадение имён не устанавливает личность.'};

@@ -101,9 +101,11 @@ export function mountAtlas({api,toast,openRecord,refresh}){
    panel('Активность по месяцам',empty('Высота показателей зависит от полноты архива. Число записей само по себе не измеряет уровень навыка.')+data.stats.map(g=>`<details><summary><span class="at-row">${esc(g.month)} <span class="at-bar"><i style="width:${100*g.count/peak}%"></i></span> ${g.count}</span></summary>${g.projects.map(x=>source({...x,title:x.name+' · '+x.count+' записей'})).join('')}</details>`).join(''));
  }
  function queue(){
-  const s=data.status;
+  const s=data.status,b=data.library.briefStats;
   return panel('Локальный индекс',`<p>${s.indexed} из ${s.total} записей · ${s.items} наблюдений</p><p>Разобрано диалогов · ${s.dialogues?.done||0} из ${s.dialogues?.total||0}</p>`)+
    (data.library.checks?panel('Проверка ссылок',empty(`Обсуждения · ${data.library.checks.threads} · Выдержки · ${data.library.checks.quotes} · Решения и условия · ${data.library.checks.decisions} · С несколькими источниками · ${data.library.checks.grouped}`)+empty(`Связей без цитаты в карточке · ${data.library.checks.missing}`)):'')+
+   (b?panel('Сводки проектов',empty(`Проверено по цитате · ${b.accepted} · В очереди · ${b.pending} · Вне темы проекта · ${b.excluded||0}`)+
+    empty(`Отклонила модель · ${b.model} · Не прошли проверку формулировки · ${b.validation} · Не подтвердились при второй сверке · ${b.verification}`)):'')+
    panel('Разбор переписок через API',`<p>Готово пакетов · ${s.done} из ${s.eligible} доступных</p><div class="at-bar"><i style="width:${100*s.done/Math.max(1,s.eligible)}%"></i></div><p>Без карточки, вне обработки · ${s.waiting}</p><p class="at-sub">${s.working?'Запрос выполняется':s.enabled?'Автообработка включена':'На паузе'} · В очередь попадают фразы владельца из переписок с карточками. Пропускаются цитаты, условия и распознанные секреты. Проверено повторно · ${data.library.reviewed}. Ожидают сверки · ${data.library.waiting}. Расходы доступны в настройках.</p>${s.error?empty(s.error):''}${data.library.error?empty(data.library.error):''}<div class="at-row">${button(s.enabled?'Приостановить':'Включить API','archive')}${button('Обновить','reload')}</div>`);
  }
  function render(){
@@ -160,7 +162,8 @@ export function mountAtlas({api,toast,openRecord,refresh}){
     else if(at==='archive')await post(at,{value:!data.status.enabled});
     else if(['read','seen','snooze'].includes(at))await post(at,{uid:id});
     else if(at!=='reload')await post('state',{uid:id,value:at});
-    if(tab==='home'&&['dismissed','open','confirmed','reload'].includes(at))current={};
+    if(tab==='home'&&current.mode==='project'&&at==='dismissed')current.project=await post('project',{uid:current.id});
+    else if(tab==='home'&&['dismissed','open','confirmed','reload'].includes(at))current={};
     await load(page);
    }catch(e){toast(e.message);}finally{el.disabled=false;}
   };

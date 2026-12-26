@@ -29,7 +29,7 @@ export class Index{
  }
  save(row,items){
   for(const i of items){
-   const uid=i.origin==='dialogue'?hash(row.id,'dialogue',i.quote,i.context,i.offset):hash(row.id,i.type,i.quote,i.type==='promise'?'':i.subject,i.type==='promise'?'':i.field,i.value);
+   const uid=i.origin==='brief'?hash('brief-v2',row.id,row.rev,i):i.origin==='dialogue'?hash(row.id,'dialogue',i.quote,i.context,i.offset):hash(row.id,i.type,i.quote,i.type==='promise'?'':i.subject,i.type==='promise'?'':i.field,i.value);
    this.write.run(uid,row.id,row.rev,JSON.stringify(i));
   }
  }

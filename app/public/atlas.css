@@ -54,3 +54,6 @@
 @media(max-width:850px){.atlas .km-grid{display:block}.atlas .km-search .at-fill{flex:1 1 165px}.atlas .km-row{font-size:14px}.atlas .km-search button:last-child{padding-left:0;background:transparent;border:none;color:var(--accent);min-height:32px}}
 
 @media(max-width:540px){.atlas .km-search .at-fill{flex:1 1 calc(100% - 88px)}.atlas .km-search button:last-child{width:100%;text-align:left}.km-row .km-aside{font-size:12px}.atlas .km-row{padding:12px 0}}
+
+.km-decision summary {line-height:1.55;overflow-wrap:anywhere}
+.km-decision .km-ref {margin:8px 0 12px}
